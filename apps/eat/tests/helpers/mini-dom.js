@@ -196,13 +196,14 @@ const ELEMENT_IDS = [
     "food-history", "clear-history-btn", "total-count", "unique-count",
     "food-ranking", "ranking-note", "trend-summary", "export-data-btn",
     "import-file-input", "import-preview", "import-summary",
-    "merge-import-btn", "replace-import-btn"
+    "merge-import-btn", "replace-import-btn",
+    "history-filters", "history-note", "history-more", "history-more-btn"
 ];
 
 /*
  * 造一份 DOM。返回 `{document, elements, rankingFilters, settle}`。
  *
- * `querySelectorAll` 只支持 index.js 真正用的那三个类名选择器；其余返回空数组
+ * `querySelectorAll` 只支持 index.js 真正用的那四个类名选择器；其余返回空数组
  * （和 test_render.js 一样的取舍：桩按契约实现，不试图通用）。
  */
 function createDom() {
@@ -212,6 +213,13 @@ function createDom() {
         const button = new FakeElement("button");
         button.classList.add("ranking-filter");
         button.dataset.limit = limit;
+        return button;
+    });
+
+    const historyFilters = [7, 30, 0].map((days) => {
+        const button = new FakeElement("button");
+        button.classList.add("history-filter");
+        button.dataset.days = String(days);
         return button;
     });
 
@@ -252,6 +260,9 @@ function createDom() {
             if (selector === ".ranking-filter") {
                 return rankingFilters;
             }
+            if (selector === ".history-filter") {
+                return historyFilters;
+            }
             if (selector === ".nav-button") {
                 return navButtons;
             }
@@ -288,6 +299,7 @@ function createDom() {
         document,
         elements,
         rankingFilters,
+        historyFilters,
         navButtons,
         appViews,
         settle,

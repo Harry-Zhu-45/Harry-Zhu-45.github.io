@@ -547,15 +547,24 @@ ul {
     font-size: 1.5rem;
 }
 
-/* 排行榜：横向条形图。条形按相对最高次数缩放，榜首满格。 */
-.ranking-filters {
+/* 排行榜：横向条形图，条形按相对最高次数缩放，榜首满格。
+   筛选按钮的样式和历史记录共用。 */
+.ranking-filters,
+.history-filters {
     display: flex;
     flex-wrap: wrap;
     gap: 0.35rem;
     margin: 0.5rem 0;
 }
 
-.ranking-filter {
+/* 作者样式里的 display:flex 会压过浏览器默认的 [hidden] 规则。 */
+.history-filters[hidden],
+.history-more[hidden] {
+    display: none;
+}
+
+.ranking-filter,
+.history-filter {
     padding: 0.3rem 0.75rem;
     border: 1px solid #CE760C;
     border-radius: 999px;
@@ -568,7 +577,10 @@ ul {
 /* #6b6b33 上的白字对比度 5.56:1。 */
 .ranking-filter:hover,
 .ranking-filter:focus-visible,
-.ranking-filter.active {
+.ranking-filter.active,
+.history-filter:hover,
+.history-filter:focus-visible,
+.history-filter.active {
     background: #6b6b33;
     color: #fff;
 }
@@ -617,7 +629,8 @@ ul {
     white-space: nowrap;
 }
 
-.ranking-note {
+.ranking-note,
+.history-note {
     margin: 0.5rem 0 0;
     color: #7a4b18;
     font-size: 0.9em;
@@ -667,7 +680,8 @@ ul {
 
 .history-header button,
 .history-actions button,
-.history-editor button {
+.history-editor button,
+.history-more button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -693,6 +707,11 @@ ul {
     list-style: none;
     padding-left: 0;
     color: #7a4b18;
+}
+
+.history-more {
+    margin-top: 0.75rem;
+    text-align: center;
 }
 
 input {

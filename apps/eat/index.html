@@ -81,7 +81,16 @@
                         <button id="clear-history-btn" type="button">清空记录</button>
                     </div>
                     <p class="view-note">最近五天（含今天）的记录可以编辑或删除，食物和时间都能改；更早的记录仅供查看。</p>
+                    <div id="history-filters" class="history-filters" role="group" aria-label="历史记录显示范围">
+                        <button class="history-filter active" type="button" data-days="7" aria-pressed="true">近 7 天</button>
+                        <button class="history-filter" type="button" data-days="30" aria-pressed="false">近 30 天</button>
+                        <button class="history-filter" type="button" data-days="0" aria-pressed="false">全部</button>
+                    </div>
+                    <p id="history-note" class="history-note" role="status" aria-live="polite"></p>
                     <ul id="food-history" class="history-list"></ul>
+                    <div id="history-more" class="history-more" hidden>
+                        <button id="history-more-btn" type="button">显示更多</button>
+                    </div>
                 </div>
                 <div class="statistics-panel">
                     <h2>统计</h2>

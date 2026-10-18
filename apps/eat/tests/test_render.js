@@ -216,7 +216,8 @@ const IDS = [
     "choice-filter-input", "choice-filter-note",
     "food-history", "clear-history-btn", "total-count", "unique-count",
     "food-ranking", "trend-summary", "export-data-btn", "import-file-input",
-    "import-preview", "import-summary", "merge-import-btn", "replace-import-btn"
+    "import-preview", "import-summary", "merge-import-btn", "replace-import-btn",
+    "history-filters", "history-note", "history-more", "history-more-btn"
 ];
 
 const CHOICES = [
@@ -262,6 +263,13 @@ function createHarness(options) {
         return button;
     });
 
+    const historyFilters = [7, 30, 0].map((days) => {
+        const button = new FakeElement("button");
+        button.classList.add("history-filter");
+        button.dataset.days = String(days);
+        return button;
+    });
+
     const document = {
         getElementById(id) {
             if (!elements.has(id)) {
@@ -283,12 +291,22 @@ function createHarness(options) {
             return node;
         },
         querySelectorAll(selector) {
-            return selector === ".ranking-filter" ? rankingFilters : [];
+            if (selector === ".ranking-filter") {
+                return rankingFilters;
+            }
+            if (selector === ".history-filter") {
+                return historyFilters;
+            }
+            return [];
         },
         // 真实 DOM 里 focus() 会更新它，index.js 靠它判断"焦点是否还在要收起的编辑器里"。
         activeElement: null,
         body: new FakeElement("body")
     };
+
+    // 焦点断言依赖 ownerDocument 维护 activeElement。
+    rankingFilters.forEach((button) => { button.ownerDocument = document; });
+    historyFilters.forEach((button) => { button.ownerDocument = document; });
 
     const unusedApi = (name) => () => {
         throw new Error("渲染阶段不该调用 AppApi." + name);
@@ -377,6 +395,7 @@ function createHarness(options) {
         options: config,
         historyUpdates: historyUpdates,
         rankingFilters: rankingFilters,
+        historyFilters: historyFilters,
         element: (id) => document.getElementById(id),
         settle: async (times) => {
             const rounds = times || 2;
@@ -625,6 +644,241 @@ async function checkRankingChart() {
         "没有历史时排行榜要有空状态：" + emptyHarness.element("food-ranking").text()
     );
     assert.strictEqual(emptyHarness.element("ranking-note").textContent, "");
+}
+
+// 历史记录夹具：记录用「几天前」描述，测试不依赖真实日历日期。
+// 默认（近 7 天）的范围从今天 0 点往前数六天，所以 3 天前在范围内、10 天前不在。
+function historyState(entries) {
+    return {
+        choices: [],
+        history: entries.map((entry, index) => ({
+            id: "hist" + index,
+            food: entry.food,
+            selectedAt: new Date(Date.now() - entry.daysAgo * 86400000).toISOString(),
+            editable: true,
+            deletable: true
+        }))
+    };
+}
+
+// 历史页静态结构：筛选组在列表上方，说明夹在两者之间，「显示更多」在列表下方。
+// DOM 桩会自动创建缺失的 id，所以只有读源文件的断言能抓住「index.html 漏写」。
+function checkHistoryMarkup() {
+    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+    const css = fs.readFileSync(path.join(__dirname, "..", "main.css"), "utf8");
+    const filters = html.indexOf('id="history-filters"');
+    const note = html.indexOf('id="history-note"');
+    const list = html.indexOf('id="food-history"');
+    const more = html.indexOf('id="history-more"');
+
+    assert.ok(filters !== -1, "历史范围筛选组（#history-filters）不见了");
+    assert.ok(note !== -1, "历史条数说明（#history-note）不见了");
+    assert.ok(list !== -1, "历史列表（#food-history）不见了");
+    assert.ok(more !== -1, "「显示更多」容器（#history-more）不见了");
+    assert.ok(filters < note && note < list && list < more, "历史页控件的顺序不对");
+
+    const controls = html.slice(filters, html.indexOf("</section>", filters));
+    [7, 30, 0].forEach((days) => {
+        assert.ok(
+            controls.includes('data-days="' + days + '"'),
+            "缺少 data-days=\"" + days + "\" 的范围按钮"
+        );
+    });
+    assert.ok(
+        controls.includes('class="history-filter active"')
+            && controls.includes('data-days="7" aria-pressed="true"'),
+        "默认应该选中近 7 天"
+    );
+    assert.ok(
+        controls.includes('id="history-more-btn"'),
+        "「显示更多」容器里要有按钮"
+    );
+
+    // 作者样式里的 display:flex 会压过 [hidden]，必须显式补规则。
+    assert.ok(
+        css.includes(".history-filters[hidden]"),
+        "缺少 .history-filters[hidden] { display: none }，加载失败时筛选组藏不住"
+    );
+    assert.ok(
+        css.includes(".history-more[hidden]"),
+        "缺少 .history-more[hidden] { display: none }，展开完最后一批后按钮还会占位"
+    );
+}
+
+// 范围筛选：默认近 7 天，切 30 天/全部时列表和说明跟着变；
+// 统计、排行、趋势必须始终按全部历史计算。
+async function checkHistoryRangeFilter() {
+    const harness = createHarness({
+        state: historyState([
+            { food: "今天的", daysAgo: 0 },
+            { food: "三天前", daysAgo: 3 },
+            { food: "十天前", daysAgo: 10 },
+            { food: "四十天前", daysAgo: 40 }
+        ])
+    });
+    await harness.settle();
+
+    const list = harness.element("food-history");
+    const note = harness.element("history-note");
+    assert.strictEqual(list.children.length, 2, "默认近 7 天应只显示两条：" + list.text());
+    assert.ok(list.text().includes("今天的") && list.text().includes("三天前"));
+    assert.ok(!list.text().includes("十天前"), "近 7 天不该出现十天前的记录");
+    assert.strictEqual(note.textContent, "近 7 天：共 2 条，已全部显示。");
+    assert.strictEqual(harness.element("history-more").hidden, true);
+
+    assert.strictEqual(harness.element("total-count").textContent, 4, "统计不该被筛选影响");
+    assert.strictEqual(
+        harness.element("trend-summary").textContent,
+        "近 7 天：2 次　|　近 30 天：3 次",
+        "趋势仍按全部历史计算"
+    );
+
+    harness.historyFilters[1].click(); // 近 30 天
+    assert.strictEqual(harness.element("food-history").children.length, 3);
+    assert.ok(harness.element("food-history").text().includes("十天前"));
+    assert.strictEqual(note.textContent, "近 30 天：共 3 条，已全部显示。");
+    assert.ok(harness.historyFilters[1].classList.contains("active"));
+    assert.strictEqual(harness.historyFilters[1].getAttribute("aria-pressed"), "true");
+    assert.strictEqual(harness.historyFilters[0].getAttribute("aria-pressed"), "false");
+
+    harness.historyFilters[2].click(); // 全部
+    assert.strictEqual(harness.element("food-history").children.length, 4);
+    assert.strictEqual(note.textContent, "全部：共 4 条，已全部显示。");
+    assert.ok(harness.element("food-history").text().includes("四十天前"));
+
+    harness.historyFilters[0].click(); // 回到近 7 天
+    assert.strictEqual(harness.element("food-history").children.length, 2);
+    assert.ok(harness.historyFilters[0].classList.contains("active"));
+    assert.ok(!harness.historyFilters[2].classList.contains("active"));
+}
+
+// 分批加载：首屏 20 条，每次「显示更多」追加 20 条；切换范围重置回 20 条。
+// 隐藏最后一个按钮前要把焦点交回筛选按钮，否则键盘用户会掉到 body 上。
+async function checkHistoryBatches() {
+    const entries = [];
+    for (let index = 0; index < 45; index += 1) {
+        entries.push({ food: "测试" + index, daysAgo: 0 });
+    }
+    const harness = createHarness({ state: historyState(entries) });
+    await harness.settle();
+
+    const list = () => harness.element("food-history");
+    const more = harness.element("history-more");
+    const moreButton = harness.element("history-more-btn");
+    const note = harness.element("history-note");
+
+    assert.strictEqual(list().children.length, 20, "首屏应只渲染 20 条");
+    assert.strictEqual(note.textContent, "近 7 天：共 45 条，当前显示 20 条。");
+    assert.strictEqual(more.hidden, false, "还有剩余时必须显示「显示更多」");
+    assert.strictEqual(moreButton.textContent, "显示更多（还有 25 条）");
+    assert.strictEqual(list().children[0].dataset.id, "hist0");
+    assert.strictEqual(list().children[19].dataset.id, "hist19");
+
+    moreButton.click();
+    assert.strictEqual(list().children.length, 40, "第二批应该追加到 40 条");
+    assert.strictEqual(list().children[20].dataset.id, "hist20", "第二十条之后要是第 21 条");
+    assert.strictEqual(moreButton.textContent, "显示更多（还有 5 条）");
+
+    moreButton.focus();
+    moreButton.click();
+    assert.strictEqual(list().children.length, 45, "最后一批应该补满 45 条");
+    assert.strictEqual(note.textContent, "近 7 天：共 45 条，已全部显示。");
+    assert.strictEqual(more.hidden, true, "全部显示后容器必须隐藏，不能留下空隙");
+    assert.strictEqual(
+        harness.historyFilters[0].focused,
+        true,
+        "按钮消失后焦点要交回当前筛选按钮"
+    );
+    assert.strictEqual(harness.sandbox.document.activeElement, harness.historyFilters[0]);
+
+    harness.historyFilters[2].click(); // 全部
+    assert.strictEqual(list().children.length, 20, "切换范围后要回到首批 20 条");
+    assert.strictEqual(note.textContent, "全部：共 45 条，当前显示 20 条。");
+    assert.strictEqual(more.hidden, false);
+    assert.strictEqual(moreButton.textContent, "显示更多（还有 25 条）");
+}
+
+// 空状态分两种：完全没有记录，以及选中的范围里没有记录。
+// 后者要引导用户切到「全部」，而且「清空记录」仍然可用。
+async function checkHistoryEmptyStates() {
+    const ranged = createHarness({
+        state: historyState([{ food: "很久以前", daysAgo: 40 }])
+    });
+    await ranged.settle();
+
+    assert.strictEqual(
+        ranged.element("food-history").text(),
+        "近 7 天没有记录。切换到「全部」查看更早的记录。"
+    );
+    assert.strictEqual(ranged.element("history-note").textContent, "近 7 天：共 0 条。");
+    assert.strictEqual(ranged.element("history-more").hidden, true);
+    assert.strictEqual(
+        ranged.element("clear-history-btn").disabled,
+        false,
+        "范围为空不等于没有历史，「清空记录」要保持可用"
+    );
+
+    ranged.historyFilters[2].click(); // 全部
+    assert.strictEqual(ranged.element("food-history").children.length, 1);
+    assert.ok(ranged.element("food-history").text().includes("很久以前"));
+
+    const empty = createHarness({ state: { choices: [], history: [] } });
+    await empty.settle();
+    assert.strictEqual(empty.element("history-note").textContent, "");
+    assert.ok(empty.element("food-history").text().includes("还没有选择记录"));
+    assert.strictEqual(empty.element("history-more").hidden, true);
+}
+
+// 加载失败时筛选组、说明和「显示更多」都要收起；点击筛选不能把
+// 「无法连接」的错误文案覆盖成空状态。恢复后控件要重新出现。
+async function checkHistoryControlsHiddenOnLoadFailure() {
+    const harness = createHarness();
+    await harness.settle();
+    assert.strictEqual(harness.element("history-filters").hidden, false);
+
+    harness.sandbox.AppApi.initialize = async () => {
+        throw new Error("连不上");
+    };
+    harness.element("retry-load-btn").dispatch("click");
+    await harness.settle(6);
+
+    assert.strictEqual(harness.element("history-filters").hidden, true);
+    assert.strictEqual(harness.element("history-note").textContent, "");
+    assert.strictEqual(harness.element("history-more").hidden, true);
+    assert.ok(harness.element("food-history").text().includes("无法连接"));
+
+    harness.historyFilters[1].click();
+    assert.ok(
+        harness.element("food-history").text().includes("无法连接"),
+        "加载失败时点击筛选不能覆盖错误状态"
+    );
+
+    harness.sandbox.AppApi.initialize = async () => JSON.parse(JSON.stringify(STATE));
+    harness.element("retry-load-btn").dispatch("click");
+    await harness.settle(6);
+    assert.strictEqual(harness.element("history-filters").hidden, false);
+    assert.ok(harness.element("food-history").text().includes("肯德基"));
+}
+
+// 当前筛选没变时，重渲染不该反复重写 aria-live 说明。
+async function checkHistoryNoteIsNotRewrittenUnnecessarily() {
+    const harness = createHarness();
+    await harness.settle();
+    const note = harness.element("history-note");
+    let writes = 0;
+    let value = note.textContent;
+    Object.defineProperty(note, "textContent", {
+        get() { return value; },
+        set(next) { writes += 1; value = next; },
+        configurable: true
+    });
+
+    harness.historyFilters[0].click();
+    assert.strictEqual(writes, 0, "内容没变就不该重写 live region，实际写了 " + writes + " 次");
+
+    harness.historyFilters[2].click();
+    assert.strictEqual(writes, 1, "范围变化时说明要更新");
+    assert.ok(value.startsWith("全部："));
 }
 
 // 候选项列表默认折叠：卡片上只有名字、只读的别名/标签预览和一个「编辑」按钮。
@@ -1225,6 +1479,12 @@ async function main() {
     await checkHistoryEditorEditsFoodAndTime();
     await checkHistoryEditorKeepsTimeWhenOnlyTheFoodChanges();
     await checkRankingChart();
+    checkHistoryMarkup();
+    await checkHistoryRangeFilter();
+    await checkHistoryBatches();
+    await checkHistoryEmptyStates();
+    await checkHistoryControlsHiddenOnLoadFailure();
+    await checkHistoryNoteIsNotRewrittenUnnecessarily();
 
     const harness = createHarness();
     await harness.settle();

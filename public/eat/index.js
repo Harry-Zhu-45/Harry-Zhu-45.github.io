@@ -18,6 +18,11 @@ var confirmChoiceBtn = document.getElementById("confirm-choice-btn");
 var cancelChoiceBtn = document.getElementById("cancel-choice-btn");
 var foodHistoryList = document.getElementById("food-history");
 var clearHistoryBtn = document.getElementById("clear-history-btn");
+var historyFilters = document.getElementById("history-filters");
+var historyFilterButtons = document.querySelectorAll(".history-filter");
+var historyNote = document.getElementById("history-note");
+var historyMore = document.getElementById("history-more");
+var historyMoreBtn = document.getElementById("history-more-btn");
 var totalCount = document.getElementById("total-count");
 var uniqueCount = document.getElementById("unique-count");
 var foodRanking = document.getElementById("food-ranking");
@@ -50,6 +55,9 @@ var APP_TEXT = Object.assign({
     replaceWarning: "注意：未能自动备份，请检查 data/backups 目录权限"
 }, window.AppText || {});
 
+// 历史记录一次渲染多少条；「显示更多」每次再追加这么多条。
+var HISTORY_BATCH = 20;
+
 var state = {
     choices: [],
     history: [],
@@ -67,7 +75,11 @@ var state = {
     // 候选项列表的筛选词，同样要跨重渲染保留。
     choiceFilter: "",
     // 排行榜显示多少条；0 表示全部。只是界面偏好，不落库。
-    rankingLimit: 10
+    rankingLimit: 10,
+    // 历史记录的时间范围（天，0 表示全部）和当前范围内已渲染的条数。
+    // 同样只是界面偏好，不落库；setState 不会覆盖它们。
+    historyDays: 7,
+    historyShown: HISTORY_BATCH
 };
 var pendingImport = null;
 
@@ -188,6 +200,10 @@ function renderUnavailableStates() {
     uniqueCount.textContent = "—";
     trendSummary.textContent = message;
     clearHistoryBtn.disabled = true;
+    // 列表已经被换成"无法连接"，筛选和展开控件留着只会让人误以为还能操作。
+    historyFilters.hidden = true;
+    setHistoryNoteText("");
+    historyMore.hidden = true;
 }
 
 async function loadState() {
@@ -414,6 +430,13 @@ function updateFilterNote(shown) {
 function setFilterNoteText(text) {
     if (choiceFilterNote.textContent !== text) {
         choiceFilterNote.textContent = text;
+    }
+}
+
+// 历史记录条数说明也是 aria-live 区域，同样只在内容变化时写入。
+function setHistoryNoteText(text) {
+    if (historyNote.textContent !== text) {
+        historyNote.textContent = text;
     }
 }
 
@@ -719,11 +742,55 @@ function fromLocalDateTimeValue(value) {
     return date.toISOString();
 }
 
+// 以本机时区的今天 0 点为基准，返回近 days 天的起点；0 表示不限。
+function historyRangeStart(days) {
+    if (!days) {
+        return null;
+    }
+    var start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (days - 1));
+    return start;
+}
+
+function historyRangeLabel(days) {
+    return days > 0 ? "近 " + days + " 天" : "全部";
+}
+
+// 隐藏「显示更多」时把焦点交回当前筛选按钮：键盘用户按 Enter 展开
+// 最后一批后，按钮会从文档里消失，焦点不能就这么掉到 body 上。
+function focusActiveHistoryFilter() {
+    for (var index = 0; index < historyFilterButtons.length; index += 1) {
+        if (historyFilterButtons[index].classList.contains("active")) {
+            historyFilterButtons[index].focus();
+            return;
+        }
+    }
+    if (historyFilterButtons.length > 0) {
+        historyFilterButtons[0].focus();
+    }
+}
+
 function renderHistory() {
+    // 加载失败时 renderUnavailableStates() 已经写好错误文案；筛选或
+    // 「显示更多」的点击不能把它覆盖成「还没有选择记录」。
+    if (state.loadFailed) {
+        return;
+    }
+    historyFilters.hidden = false;
+
+    historyFilterButtons.forEach(function(button) {
+        var isActive = Number(button.dataset.days) === state.historyDays;
+        button.classList.toggle("active", isActive);
+        button.setAttribute("aria-pressed", isActive ? "true" : "false");
+    });
+
     foodHistoryList.replaceChildren();
     clearHistoryBtn.disabled = state.history.length === 0;
 
     if (state.history.length === 0) {
+        setHistoryNoteText("");
+        historyMore.hidden = true;
         var emptyItem = document.createElement("li");
         emptyItem.classList.add("empty-history");
         emptyItem.textContent = "还没有选择记录。";
@@ -731,7 +798,26 @@ function renderHistory() {
         return;
     }
 
-    state.history.forEach(function(item) {
+    var start = historyRangeStart(state.historyDays);
+    var inRange = state.history.filter(function(item) {
+        // 时间戳损坏（Invalid Date）的记录不进任何范围，只在「全部」里出现。
+        return !start || new Date(item.selectedAt) >= start;
+    });
+    var label = historyRangeLabel(state.historyDays);
+
+    if (inRange.length === 0) {
+        setHistoryNoteText(label + "：共 0 条。");
+        historyMore.hidden = true;
+        var rangeEmptyItem = document.createElement("li");
+        rangeEmptyItem.classList.add("empty-history");
+        rangeEmptyItem.textContent = label + "没有记录。切换到「全部」查看更早的记录。";
+        foodHistoryList.appendChild(rangeEmptyItem);
+        return;
+    }
+
+    var visible = inRange.slice(0, state.historyShown);
+
+    visible.forEach(function(item) {
         var historyItem = document.createElement("li");
         var details = document.createElement("span");
         var actions = document.createElement("span");
@@ -771,6 +857,20 @@ function renderHistory() {
 
         foodHistoryList.appendChild(historyItem);
     });
+
+    var remaining = inRange.length - visible.length;
+    if (remaining > 0) {
+        setHistoryNoteText(label + "：共 " + inRange.length + " 条，当前显示 "
+            + visible.length + " 条。");
+        historyMore.hidden = false;
+        historyMoreBtn.textContent = "显示更多（还有 " + remaining + " 条）";
+    } else {
+        setHistoryNoteText(label + "：共 " + inRange.length + " 条，已全部显示。");
+        if (document.activeElement === historyMoreBtn) {
+            focusActiveHistoryFilter();
+        }
+        historyMore.hidden = true;
+    }
 }
 
 // 排行榜用原生 DOM + CSS 画横向条形图：条形长度按「相对最高次数」缩放，
@@ -840,13 +940,8 @@ function renderRanking(ranking, total) {
 
 function renderStatistics() {
     var counts = {};
-    var today = new Date();
-    var sevenDaysAgo = new Date(today);
-    var thirtyDaysAgo = new Date(today);
-    sevenDaysAgo.setHours(0, 0, 0, 0);
-    thirtyDaysAgo.setHours(0, 0, 0, 0);
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 29);
+    var sevenDaysAgo = historyRangeStart(7);
+    var thirtyDaysAgo = historyRangeStart(30);
 
     state.history.forEach(function(item) {
         counts[item.food] = (counts[item.food] || 0) + 1;
@@ -1287,6 +1382,26 @@ function bindEvents() {
             state.rankingLimit = Number(button.dataset.limit);
             renderStatistics();
         });
+    });
+
+    historyFilterButtons.forEach(function(button) {
+        button.addEventListener("click", function() {
+            // 加载失败时列表已被错误文案占住，别让筛选把它覆盖掉。
+            if (state.loadFailed) {
+                return;
+            }
+            state.historyDays = Number(button.dataset.days);
+            state.historyShown = HISTORY_BATCH;
+            renderHistory();
+        });
+    });
+
+    historyMoreBtn.addEventListener("click", function() {
+        if (state.loadFailed) {
+            return;
+        }
+        state.historyShown += HISTORY_BATCH;
+        renderHistory();
     });
 
     randomChoiceBtn.addEventListener("click", generateRandomFood);
