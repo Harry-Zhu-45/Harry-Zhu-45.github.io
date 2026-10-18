@@ -216,7 +216,8 @@ const IDS = [
     "choice-filter-input", "choice-filter-note",
     "food-history", "clear-history-btn", "total-count", "unique-count",
     "food-ranking", "trend-summary", "export-data-btn", "import-file-input",
-    "import-preview", "import-summary", "merge-import-btn", "replace-import-btn",
+    "import-data-btn", "import-preview", "import-summary", "merge-import-btn",
+    "replace-import-btn",
     "history-filters", "history-note", "history-more", "history-more-btn"
 ];
 
@@ -644,6 +645,52 @@ async function checkRankingChart() {
         "没有历史时排行榜要有空状态：" + emptyHarness.element("food-ranking").text()
     );
     assert.strictEqual(emptyHarness.element("ranking-note").textContent, "");
+}
+
+// 数据备份：导出和选择文件必须是同款真按钮；隐藏的文件输入只做数据管道，
+// 不能再让原生「未选择文件」控件或伪装成按钮的 label 出现在界面里。
+function checkBackupMarkup() {
+    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+    const css = fs.readFileSync(path.join(__dirname, "..", "main.css"), "utf8");
+
+    assert.ok(
+        html.includes('<button id="export-data-btn" class="backup-button" type="button">导出 JSON</button>'),
+        "导出按钮没有使用统一的 .backup-button 样式"
+    );
+    assert.ok(
+        html.includes('<button id="import-data-btn" class="backup-button" type="button">选择备份文件</button>'),
+        "选择备份文件应该是和导出同款的按钮"
+    );
+    assert.ok(
+        !html.includes('class="file-button"'),
+        "选择文件不该再用伪装成按钮的 label"
+    );
+
+    const fileInput = html.match(/<input id="import-file-input"[^>]*>/);
+    assert.ok(fileInput, "隐藏的文件输入框不见了");
+    assert.ok(
+        fileInput[0].includes('tabindex="-1"'),
+        "隐藏的文件输入不能出现在键盘 Tab 顺序里"
+    );
+    assert.ok(
+        fileInput[0].includes('aria-hidden="true"'),
+        "隐藏的文件输入对屏幕阅读器应该是透明的"
+    );
+
+    assert.ok(css.includes(".backup-button"), "缺少 .backup-button 样式");
+    assert.ok(!css.includes(".file-button"), "旧的 .file-button 样式应该删掉");
+}
+
+// 「选择备份文件」按钮要真的触发隐藏 input 的 click；否则点按钮没反应。
+async function checkImportButtonOpensPicker() {
+    const harness = createHarness();
+    await harness.settle();
+    const fileInput = harness.element("import-file-input");
+    let clicks = 0;
+    fileInput.addEventListener("click", () => { clicks += 1; });
+
+    harness.element("import-data-btn").click();
+    assert.strictEqual(clicks, 1, "点击「选择备份文件」应该打开文件选择器");
 }
 
 // 历史记录夹具：记录用「几天前」描述，测试不依赖真实日历日期。
@@ -1460,6 +1507,8 @@ async function main() {
     checkHomeMarkup();
     checkHeaderMarkup();
     checkChoicesMarkup();
+    checkBackupMarkup();
+    await checkImportButtonOpensPicker();
     await checkChoicesAreCollapsedByDefault();
     await checkEditorTogglesOpenAndClosed();
     await checkChoiceFilter();

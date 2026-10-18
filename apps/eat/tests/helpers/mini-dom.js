@@ -195,7 +195,7 @@ const ELEMENT_IDS = [
     "choice-filter-input", "choice-filter-note",
     "food-history", "clear-history-btn", "total-count", "unique-count",
     "food-ranking", "ranking-note", "trend-summary", "export-data-btn",
-    "import-file-input", "import-preview", "import-summary",
+    "import-file-input", "import-data-btn", "import-preview", "import-summary",
     "merge-import-btn", "replace-import-btn",
     "history-filters", "history-note", "history-more", "history-more-btn"
 ];

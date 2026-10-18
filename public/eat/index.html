@@ -118,9 +118,9 @@
                     <h2>数据备份</h2>
                     <p class="view-note">数据保存在这台手机浏览器里，可导出 JSON 文件进行备份或迁移。</p>
                     <div class="backup-actions">
-                        <button id="export-data-btn" type="button">导出 JSON</button>
-                        <input id="import-file-input" class="visually-hidden" type="file" accept="application/json,.json">
-                        <label class="file-button" for="import-file-input">选择备份文件</label>
+                        <button id="export-data-btn" class="backup-button" type="button">导出 JSON</button>
+                        <button id="import-data-btn" class="backup-button" type="button">选择备份文件</button>
+                        <input id="import-file-input" class="visually-hidden" type="file" accept="application/json,.json" tabindex="-1" aria-hidden="true">
                     </div>
                     <div id="import-preview" class="import-preview" role="status" aria-live="polite" hidden>
                         <strong>导入预览</strong>

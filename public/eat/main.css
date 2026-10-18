@@ -499,22 +499,28 @@ ul {
     gap: 0.5rem;
 }
 
-.file-button {
-    display: inline-block;
-    padding: 0.45rem 0.7rem;
+/* 导出和选择备份文件是同一类动作，共用一套按钮样式。 */
+.backup-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.25rem;
+    padding: 0.45rem 0.9rem;
     border: 1px solid #CE760C;
-    border-radius: 4px;
+    border-radius: 6px;
     background: #DFDFA9;
     color: #4f320c;
     cursor: pointer;
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     font-weight: bolder;
+    font-size: 1em;
 }
 
-/* 隐藏的文件输入框被键盘聚焦时，把焦点圈画在可见的标签上。 */
-#import-file-input:focus-visible + .file-button {
-    outline: 2px solid #6b6b33;
-    outline-offset: 2px;
+/* #6b6b33 上的白字对比度 5.56:1。 */
+.backup-button:hover,
+.backup-button:focus-visible {
+    background: #6b6b33;
+    color: #fff;
 }
 
 .import-preview {

@@ -30,6 +30,7 @@ var rankingNote = document.getElementById("ranking-note");
 var rankingFilters = document.querySelectorAll(".ranking-filter");
 var trendSummary = document.getElementById("trend-summary");
 var exportDataBtn = document.getElementById("export-data-btn");
+var importDataBtn = document.getElementById("import-data-btn");
 var importFileInput = document.getElementById("import-file-input");
 var importPreview = document.getElementById("import-preview");
 var importSummary = document.getElementById("import-summary");
@@ -1443,6 +1444,10 @@ function bindEvents() {
         } finally {
             exportDataBtn.disabled = false;
         }
+    });
+    // 文件输入框视觉上隐藏，由真按钮代为触发；键盘用户直接和按钮交互。
+    importDataBtn.addEventListener("click", function() {
+        importFileInput.click();
     });
     importFileInput.addEventListener("change", handleImportFile);
     mergeImportBtn.addEventListener("click", function() {
