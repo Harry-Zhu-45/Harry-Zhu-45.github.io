@@ -20,6 +20,6 @@ export async function GET(context) {
 		description: siteConfig.subtitle,
 		site: context.site ?? 'https://harry-zhu-45.github.io',
 		items,
-		customData: `<language>${siteConfig.lang}</language>`,
+		customData: `<language>${siteConfig.lang.replace('_', '-')}</language>`,
 	});
 }

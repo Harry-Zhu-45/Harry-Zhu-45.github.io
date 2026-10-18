@@ -35,7 +35,7 @@ for (const file of globSync(join(import.meta.dirname, 'src/content/blog/**/*.md'
 	const frontmatter = readFileSync(file, 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---/);
 	if (!frontmatter) continue;
 	const { slug, pubDate, updatedDate, draft } = parse(frontmatter[1]);
-	if (!slug || slug.startsWith('_') || draft) continue;
+	if (!slug || !pubDate || slug.startsWith('_') || draft) continue;
 	const articlePath = `/${pubDate.slice(0, 10).replaceAll('-', '/')}/${slug}/`;
 	articleLastmod.set(new URL(articlePath, site).pathname, new Date(updatedDate ?? pubDate).toISOString());
 }
