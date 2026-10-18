@@ -15,7 +15,8 @@ function joinUrl(...parts: string[]): string {
 
 export function getPostUrlBySlug(slug: string, published: Date): string {
 	const { year, month, day } = dateParts(published);
-	return url(`/${year}/${month}/${day}/${slug}/`);
+	// encodeURI 而不是 encodeURIComponent：slug 里的 "/"（如 translate/xx）要保留
+	return url(`/${year}/${month}/${day}/${encodeURI(slug)}/`);
 }
 
 export function getTagUrl(tag: string): string {
