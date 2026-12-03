@@ -27,10 +27,10 @@ export function pluginLanguageBadge() {
         opacity: 0;
       }
       .frame:not(.has-title):not(.is-terminal) {
-        @media (hover: none) {
+        @media (hover: none), (any-pointer: coarse) {
           & [data-language]::before {
             opacity: 1;
-            margin-right: 3rem;
+            margin-right: max(48px, 3rem);
           }
           & [data-language]:active::before {
             opacity: 0;

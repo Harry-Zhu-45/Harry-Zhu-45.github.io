@@ -43,40 +43,42 @@ const jsonLd = {
 	<script is:inline slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)}></script>
 	<article class="flex w-full rounded-[var(--radius-large)] overflow-hidden relative mb-4">
 		<div id="post-container" class="card-base z-10 px-6 md:px-9 pt-6 pb-4 relative w-full">
-			<div class="flex flex-row text-black/30 dark:text-white/30 gap-5 mb-3 transition onload-animation">
-				<div class="flex flex-row items-center">
-					<div class="transition h-6 w-6 rounded-md bg-black/5 dark:bg-white/10 text-black/50 dark:text-white/50 flex items-center justify-center mr-2">
-						<Icon name="material-symbols:notes-rounded"></Icon>
+			<div class="mx-auto max-w-[44rem]">
+				<div class="flex flex-row text-black/30 dark:text-white/30 gap-5 mb-3 transition onload-animation">
+					<div class="flex flex-row items-center">
+						<div class="transition h-6 w-6 rounded-md bg-black/5 dark:bg-white/10 text-black/50 dark:text-white/50 flex items-center justify-center mr-2">
+							<Icon name="material-symbols:notes-rounded"></Icon>
+						</div>
+						<div class="text-sm">{remarkPluginFrontmatter.words} 字</div>
 					</div>
-					<div class="text-sm">{remarkPluginFrontmatter.words} 字</div>
-				</div>
-				<div class="flex flex-row items-center">
-					<div class="transition h-6 w-6 rounded-md bg-black/5 dark:bg-white/10 text-black/50 dark:text-white/50 flex items-center justify-center mr-2">
-						<Icon name="material-symbols:schedule-outline-rounded"></Icon>
+					<div class="flex flex-row items-center">
+						<div class="transition h-6 w-6 rounded-md bg-black/5 dark:bg-white/10 text-black/50 dark:text-white/50 flex items-center justify-center mr-2">
+							<Icon name="material-symbols:schedule-outline-rounded"></Icon>
+						</div>
+						<div class="text-sm">约 {remarkPluginFrontmatter.minutes} 分钟阅读</div>
 					</div>
-					<div class="text-sm">约 {remarkPluginFrontmatter.minutes} 分钟阅读</div>
 				</div>
+
+				<div class="relative onload-animation">
+					<h1 data-pagefind-body data-pagefind-weight="10" data-pagefind-meta="title"
+						class="transition w-full block font-bold mb-3 text-3xl md:text-[2.25rem]/[2.75rem] text-90 md:before:w-1 before:h-5 before:rounded-md before:bg-[var(--primary)] before:absolute before:top-[0.75rem] before:left-[-1.125rem]">
+						{entry.data.title}
+					</h1>
+				</div>
+
+				<div class="onload-animation">
+					<PostMetadata class="mb-5" published={entry.data.pubDate} updated={entry.data.updatedDate} tags={entry.data.tags} categories={entry.data.categories}></PostMetadata>
+					{!entry.data.image && <div class="border-[var(--line-divider)] border-dashed border-b-[1px] mb-5"></div>}
+				</div>
+
+				{entry.data.image && <ImageWrapper id="post-cover" src={entry.data.image} basePath={path.join('content/blog/', getDir(entry.id))} class="mb-8 rounded-xl banner-container onload-animation" />}
+
+				<Markdown class="mb-6 markdown-content onload-animation">
+					<Content />
+				</Markdown>
+
+				{licenseConfig.enable && <License title={entry.data.title} slug={entry.id} pubDate={entry.data.pubDate} class="mb-6 rounded-xl license-container onload-animation" />}
 			</div>
-
-			<div class="relative onload-animation">
-				<h1 data-pagefind-body data-pagefind-weight="10" data-pagefind-meta="title"
-					class="transition w-full block font-bold mb-3 text-3xl md:text-[2.25rem]/[2.75rem] text-90 md:before:w-1 before:h-5 before:rounded-md before:bg-[var(--primary)] before:absolute before:top-[0.75rem] before:left-[-1.125rem]">
-					{entry.data.title}
-				</h1>
-			</div>
-
-			<div class="onload-animation">
-				<PostMetadata class="mb-5" published={entry.data.pubDate} updated={entry.data.updatedDate} tags={entry.data.tags} categories={entry.data.categories}></PostMetadata>
-				{!entry.data.image && <div class="border-[var(--line-divider)] border-dashed border-b-[1px] mb-5"></div>}
-			</div>
-
-			{entry.data.image && <ImageWrapper id="post-cover" src={entry.data.image} basePath={path.join('content/blog/', getDir(entry.id))} class="mb-8 rounded-xl banner-container onload-animation" />}
-
-			<Markdown class="mb-6 markdown-content onload-animation">
-				<Content />
-			</Markdown>
-
-			{licenseConfig.enable && <License title={entry.data.title} slug={entry.id} pubDate={entry.data.pubDate} class="mb-6 rounded-xl license-container onload-animation" />}
 		</div>
 	</article>
 

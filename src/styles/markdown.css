@@ -63,8 +63,34 @@
         all: initial;
         @apply btn-regular-dark opacity-0 shadow-lg shadow-black/50 absolute active:scale-90 h-8 w-8 top-3 right-3 text-sm rounded-lg transition-all ease-in-out z-20 cursor-pointer;
     }
-    .frame:hover .copy-btn {
+    .frame:hover .copy-btn,
+    .copy-btn:focus-visible {
         opacity: 1;
+    }
+
+    .copy-btn:focus-visible,
+    .markdown-table-scroll:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+    }
+
+    @media (hover: none), (any-pointer: coarse) {
+        .expressive-code pre {
+            --copy-button-size: max(44px, 2.75rem);
+            position: relative;
+        }
+
+        .expressive-code pre > code {
+            padding-block-start: calc(var(--copy-button-size) + 1rem);
+        }
+
+        .copy-btn {
+            opacity: 1;
+            width: var(--copy-button-size);
+            height: var(--copy-button-size);
+            top: 0.5rem;
+            right: 0.5rem;
+        }
     }
 
     .copy-btn-icon {
@@ -116,6 +142,11 @@
         max-width: 100%;
         overflow-x: auto;
         margin: 1em 0;
+    }
+
+    .markdown-table-scroll {
+        max-inline-size: 100%;
+        overflow-x: auto;
     }
 
 }
