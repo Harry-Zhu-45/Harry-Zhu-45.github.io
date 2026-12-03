@@ -42,12 +42,12 @@
     var HISTORY_EDIT_WINDOW_DAYS = 5;
     var SNAPSHOT_LIMIT = 10;
 
-    // 首次启动可选项，提取自 2026-10-06 的网页版导出；不包含历史记录。
+    // 首次启动可选项，提取自 2026-12-02 的网页版导出；不包含历史记录。
     var DEFAULT_CHOICE_DATA = [
         {"name": "肯德基", "aliases": ["KFC"], "tags": ["梅园", "珞珈门"]},
         {"name": "旺鸭旺烧腊饭", "aliases": [], "tags": ["南二门"]},
-        {"name": "麦当劳", "aliases": ["McDonalds", "金拱门"], "tags": ["珞珈门"]},
-        {"name": "80卤味", "aliases": ["巴黎卤味"], "tags": ["工学部菜市场"]},
+        {"name": "麦当劳", "aliases": ["McDonalds", "金拱门"], "tags": ["枫园", "工学部", "街道口"]},
+        {"name": "80卤味", "aliases": ["巴黎卤味"], "tags": ["工学部菜市场", "外卖"]},
         {"name": "原汤牛肉粉", "aliases": [], "tags": ["广八路"]},
         {"name": "工学部羊肉粉", "aliases": [], "tags": ["工学部"]},
         {"name": "怪味面", "aliases": [], "tags": ["广八路"]},
@@ -62,22 +62,19 @@
         {"name": "胖哥饺子馆", "aliases": [], "tags": ["东湖新村"]},
         {"name": "碳锅鱼", "aliases": [], "tags": ["东湖新村"]},
         {"name": "鸡公煲", "aliases": [], "tags": ["广八路"]},
-        {"name": "胖姨妈螺蛳粉", "aliases": [], "tags": []},
-        {"name": "长白山", "aliases": [], "tags": []},
         {"name": "袁记云饺", "aliases": [], "tags": []},
         {"name": "氧气层", "aliases": [], "tags": ["梅园"]},
         {"name": "饱嗝食集", "aliases": ["饱立来"], "tags": ["梅园"]},
         {"name": "周麻婆", "aliases": [], "tags": ["梅园"]},
-        {"name": "小肆川", "aliases": [], "tags": []},
-        {"name": "大志小厨", "aliases": [], "tags": []},
+        {"name": "大志小厨", "aliases": [], "tags": ["工学部"]},
         {"name": "顶屋咖喱", "aliases": [], "tags": ["东湖新村"]},
-        {"name": "周闪闪川菜馆", "aliases": [], "tags": []},
+        {"name": "周闪闪川菜馆", "aliases": [], "tags": ["街道口"]},
         {"name": "汤师傅东北菜", "aliases": [], "tags": ["珞珈门"]},
         {"name": "红牛餐厅", "aliases": [], "tags": ["广八路"]},
         {"name": "兴兴餐馆", "aliases": [], "tags": ["广八路"]},
         {"name": "舌尖大师", "aliases": [], "tags": ["广八路"]},
-        {"name": "香茵波克", "aliases": ["梅园"], "tags": []},
-        {"name": "杨姐烤肉拌饭", "aliases": [], "tags": []},
+        {"name": "香茵波克", "aliases": ["梅园"], "tags": ["汉堡"]},
+        {"name": "杨姐烤肉拌饭", "aliases": [], "tags": ["外卖", "东湖新村"]},
         {"name": "营养液", "aliases": [], "tags": ["代餐"]},
         {"name": "铁板炒饭", "aliases": [], "tags": []},
         {"name": "手擀面", "aliases": [], "tags": ["珞珈门"]},
@@ -86,7 +83,25 @@
         {"name": "赤牧", "aliases": [], "tags": ["自助餐"]},
         {"name": "西厢饺子馆", "aliases": [], "tags": ["田园"]},
         {"name": "肉包蛋", "aliases": [], "tags": ["代餐"]},
-        {"name": "川味坊", "aliases": [], "tags": ["工学部"]}
+        {"name": "川味坊", "aliases": [], "tags": ["工学部"]},
+        {"name": "江西小炒", "aliases": [], "tags": ["信部"]},
+        {"name": "长白山料理", "aliases": [], "tags": ["韩餐"]},
+        {"name": "大同刀削面", "aliases": [], "tags": ["星湖园"]},
+        {"name": "心鲜水饺", "aliases": [], "tags": ["星湖园"]},
+        {"name": "减脂餐", "aliases": [], "tags": ["梅园"]},
+        {"name": "塔斯汀", "aliases": [], "tags": ["汉堡", "外卖"]},
+        {"name": "寿司郎", "aliases": [], "tags": ["银泰"]},
+        {"name": "律食魔方", "aliases": [], "tags": ["桂园", "信部"]},
+        {"name": "煎百味", "aliases": [], "tags": ["珈园"]},
+        {"name": "明洞山山葵烤肉", "aliases": [], "tags": ["银泰"]},
+        {"name": "大盘鸡", "aliases": [], "tags": ["广八路"]},
+        {"name": "椰子鸡", "aliases": [], "tags": []},
+        {"name": "猪肚鸡", "aliases": [], "tags": []},
+        {"name": "韩日馆", "aliases": [], "tags": ["珞珈门"]},
+        {"name": "妈妈餐馆", "aliases": [], "tags": ["东湖新村"]},
+        {"name": "双喜铁板烧", "aliases": [], "tags": []},
+        {"name": "云南米线", "aliases": [], "tags": ["未来城"]},
+        {"name": "滨寿司", "aliases": [], "tags": ["群光"]}
     ];
     var DEFAULT_CHOICES = DEFAULT_CHOICE_DATA.map(function(choice) { return choice.name; });
 

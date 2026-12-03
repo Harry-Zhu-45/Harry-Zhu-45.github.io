@@ -6,7 +6,7 @@
 
 `apps/eat/index.html` 是构建模板，保留旧脚本锚点供 `apps/eat/tools/prepare_pwa.py` 替换。运行生成器后才会得到可直接访问的 PWA 页面；无需提供模板中的 `api.js`。`apps/eat/pwa/` 包含 IndexedDB、离线缓存、导入导出及本地 API。
 
-首次初始化使用 `apps/eat/pwa/validation.js` 中的默认可选项，提取自 `what-should-we-eat-2026-10-06.json`：43 个可选项、7 个别名、41 个标签，保留导出顺序，不包含历史记录。已有浏览器数据不会因默认列表更新而被覆盖。
+首次初始化使用 `apps/eat/pwa/validation.js` 中的默认可选项，提取自 `what-should-we-eat-2026-12-02.json`：58 个可选项、7 个别名、66 个标签，保留导出顺序，不包含历史记录。已有浏览器数据不会因默认列表更新而被覆盖。
 
 运行 `npm --prefix apps/eat test` 验证生成器、Unicode casefold、UI、数据库和离线缓存。测试产物位于 `apps/eat/dist/pwa/`，不提交。
 
