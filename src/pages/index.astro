@@ -1,14 +1,1034 @@
 ---
+import { render } from 'astro:content';
+import path from 'node:path';
+import ImageWrapper from '@components/misc/ImageWrapper.astro';
+import { profileConfig, siteConfig } from '@/config';
 import MainGridLayout from '@layouts/MainGridLayout.astro';
-import Pagination from '@components/control/Pagination.astro';
-import PostPage from '@components/PostPage.astro';
-import { getSortedPosts } from '@utils/content-utils';
-import { listingPage } from '@utils/listing-page';
+import { getCategoryList, getSortedPosts, getTagList } from '@utils/content-utils';
+import { formatDate } from '@utils/date';
+import { getCategoryUrl, getDir, getPostUrlBySlug, getTagUrl, url } from '@utils/url-utils';
+import { Icon } from 'astro-icon/components';
 
-const page = listingPage(await getSortedPosts(), '/');
+const description = '记一些物理、数学和计算机，也记其他一切我感兴趣的东西。';
+
+const posts = await getSortedPosts();
+const categories = await getCategoryList();
+const tags = await getTagList();
+
+const FEATURED_ID = 'build_hoomd_from_source';
+const featuredPost = posts.find((post) => post.id === FEATURED_ID) ?? posts[0];
+const { remarkPluginFrontmatter: featuredMeta } = featuredPost
+	? await render(featuredPost)
+	: { remarkPluginFrontmatter: { excerpt: '', words: 0, minutes: 0 } };
+
+const featuredUrl = featuredPost ? getPostUrlBySlug(featuredPost.id, featuredPost.data.pubDate) : url('/archives/');
+const featuredCategories = featuredPost?.data.categories.length
+	? featuredPost.data.categories
+	: ['未分类'];
+const featuredExcerpt = featuredPost?.data.description || featuredMeta.excerpt;
+const hasFeaturedCover = Boolean(featuredPost?.data.image);
+const featuredDateParts = featuredPost ? formatDate(featuredPost.data.pubDate).split('-') : [];
+
+const recentRaw = posts.filter((post) => post.id !== featuredPost?.id).slice(0, 7);
+const recentPosts = await Promise.all(
+	recentRaw.map(async (post, idx) => {
+		const { remarkPluginFrontmatter } = await render(post);
+		return {
+			index: String(idx + 1).padStart(2, '0'),
+			title: post.data.title,
+			date: formatDate(post.data.pubDate),
+			category: post.data.categories[0] ?? '未分类',
+			minutes: remarkPluginFrontmatter.minutes,
+			url: getPostUrlBySlug(post.id, post.data.pubDate),
+		};
+	}),
+);
+
+const categoryDetails: Record<string, { icon: string; summary: string; motif: 'physics' | 'math' | 'cs' | 'misc' }> = {
+	物理: {
+		icon: 'material-symbols:science-outline',
+		summary: '统计力学、相变理论、经典力学与文献翻译笔记',
+		motif: 'physics',
+	},
+	数学: {
+		icon: 'material-symbols:functions-rounded',
+		summary: '分析、拓扑漫步与让人会心一笑的数学问题',
+		motif: 'math',
+	},
+	计算机: {
+		icon: 'material-symbols:terminal-rounded',
+		summary: 'Linux 工具、科学计算环境搭建与代码折腾记录',
+		motif: 'cs',
+	},
+	未分类: {
+		icon: 'material-symbols:edit-note-rounded',
+		summary: '软件效率、AI 工作流、阅读随想与小网页实践',
+		motif: 'misc',
+	},
+};
+
+const topTags = [...tags].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 10);
 ---
 
-<MainGridLayout>
-	<PostPage page={page} />
-	{page.lastPage > 1 && <Pagination page={page} basePath="/page/" firstPageUrl="/" class="mx-auto onload-animation" />}
+<MainGridLayout singleColumn description={description}>
+	<header slot="heading" id="home-hero" class="home-hero card-base mb-8 p-6 sm:p-8 md:p-10">
+		<canvas id="hero-physics-canvas" class="hero-canvas" aria-hidden="true"></canvas>
+		<span id="hero-primary-probe" class="sr-only" style="color: var(--primary)" aria-hidden="true"></span>
+
+		<div class="relative z-10 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-6 sm:gap-8">
+			<div class="flex-1 min-w-0">
+				<p class="hero-eyebrow text-xs font-semibold tracking-[0.16em] uppercase">
+					{siteConfig.title} · {profileConfig.bio}
+				</p>
+				<h1 class="hero-title text-90 font-bold mt-3">
+					后 AI 时代的 <span lang="en">trajectory</span>
+				</h1>
+				<p class="hero-description text-75 mt-4">{description}</p>
+				<div class="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-50">
+					<span>{profileConfig.name}</span>
+					<span aria-hidden="true">·</span>
+					<span class="font-mono text-xs sm:text-sm">{posts.length} 篇文章</span>
+					<span aria-hidden="true">·</span>
+					<span class="font-mono text-xs sm:text-sm">{categories.length} 个分类</span>
+					<span aria-hidden="true">·</span>
+					<span class="font-mono text-xs sm:text-sm">{tags.length} 个标签</span>
+					<button
+						type="button"
+						id="hero-sim-toggle"
+						aria-pressed="true"
+						class="hero-sim-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono transition active:scale-95"
+						title="点击暂停或恢复首屏硬球热运动背景"
+					>
+						<span class="sim-dot" aria-hidden="true"></span>
+						<span id="hero-sim-label">硬球流体 · 互动</span>
+					</button>
+				</div>
+			</div>
+
+			<div class="shrink-0 self-start sm:self-center flex flex-col items-center">
+				<div id="avatar-stage" class="avatar-stage">
+					<div class="avatar-card w-28 h-28 sm:w-32 sm:h-32 md:w-36 md:h-36">
+						<a
+							href={url('/about/')}
+							aria-label="关于作者（正面）"
+							class="avatar-face avatar-front rounded-2xl overflow-hidden ring-1 ring-black/10 dark:ring-white/10 shadow-md"
+						>
+							<ImageWrapper
+								src={profileConfig.avatar || ''}
+								alt={profileConfig.name}
+								class="w-full h-full"
+							/>
+							<span class="avatar-badge text-[11px] font-medium px-2 py-0.5 rounded-full">
+								{profileConfig.name}
+							</span>
+						</a>
+
+						<a
+							href={url('/about/')}
+							aria-label="进入关于页面"
+							class="avatar-face avatar-back rounded-2xl p-3.5 flex flex-col justify-between ring-1 ring-black/10 dark:ring-white/15 shadow-md"
+						>
+							<div>
+								<div class="text-xs font-bold tracking-wider uppercase opacity-75">WHU · Physics</div>
+								<div class="text-sm font-bold text-90 mt-1">祝茗</div>
+								<p class="text-[11px] text-75 mt-1 leading-snug">
+									软凝聚态物理 · 硬粒子自由能 · HOOMD-blue
+								</p>
+							</div>
+							<div class="text-xs font-semibold text-[var(--btn-content)] flex items-center gap-1">
+								<span>关于我</span>
+								<Icon name="material-symbols:arrow-forward-rounded" class="text-sm" />
+							</div>
+						</a>
+					</div>
+				</div>
+
+				<button
+					type="button"
+					id="avatar-flip-btn"
+					aria-pressed="false"
+					class="mt-2 text-xs font-medium text-50 hover:text-[var(--primary)] transition px-2 py-0.5 rounded-md hover:bg-[var(--btn-plain-bg-hover)]"
+				>
+					↻ 翻转名片
+				</button>
+			</div>
+		</div>
+	</header>
+
+	<div class="magazine-sections flex flex-col gap-10">
+		{featuredPost && (
+			<section aria-labelledby="featured-heading">
+				<div class="section-header mb-4 px-1">
+					<h2 id="featured-heading" class="text-lg font-bold text-90 tracking-tight">先看这篇</h2>
+					<span class="section-kicker text-xs font-medium tracking-[0.14em] uppercase text-50 font-mono">Featured</span>
+					<span class="section-rule" aria-hidden="true"></span>
+				</div>
+
+				<article data-spotlight class="spotlight-card featured-card card-base overflow-hidden grid grid-cols-1 md:grid-cols-[1.35fr_0.9fr]">
+					<div class="relative z-10 p-6 sm:p-8 flex flex-col justify-between gap-5">
+						<div>
+							<div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-50 mb-3">
+								{featuredCategories.map((cat) => (
+									<a
+										href={getCategoryUrl(cat)}
+										class="px-2.5 py-0.5 rounded-md bg-[var(--btn-regular-bg)] text-[var(--btn-content)] font-medium hover:bg-[var(--btn-regular-bg-hover)] transition"
+									>
+										{cat}
+									</a>
+								))}
+								<span aria-hidden="true">·</span>
+								<time class="font-mono tabular-nums">{formatDate(featuredPost.data.pubDate)}</time>
+								<span aria-hidden="true">·</span>
+								<span class="font-mono">{featuredMeta.words} 字</span>
+								<span aria-hidden="true">·</span>
+								<span class="font-mono">{featuredMeta.minutes} 分钟</span>
+							</div>
+
+							<h3 class="text-xl sm:text-2xl font-bold text-90 leading-snug">
+								<a href={featuredUrl} class="hover:text-[var(--primary)] transition">
+									{featuredPost.data.title}
+								</a>
+							</h3>
+
+							{featuredExcerpt && (
+								<p class="text-75 mt-3 leading-relaxed line-clamp-3">
+									{featuredExcerpt}
+								</p>
+							)}
+						</div>
+
+						<div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+							<a
+								href={featuredUrl}
+								class="btn-regular rounded-xl px-4 py-2 text-sm font-bold inline-flex items-center gap-1.5 active:scale-95"
+							>
+								阅读全文
+								<Icon name="material-symbols:arrow-forward-rounded" class="text-base" />
+							</a>
+
+							{featuredPost.data.tags.length > 0 && (
+								<div class="flex flex-wrap items-center gap-2 text-xs font-mono text-50">
+									{featuredPost.data.tags.map((tag) => (
+										<a href={getTagUrl(tag)} class="hover:text-[var(--primary)] transition">
+											#{tag}
+										</a>
+									))}
+								</div>
+							)}
+						</div>
+					</div>
+
+					<a
+						href={featuredUrl}
+						aria-label={`阅读《${featuredPost.data.title}》`}
+						class="featured-visual hidden md:flex relative z-10 overflow-hidden p-7 flex-col justify-between group"
+					>
+						{hasFeaturedCover ? (
+							<ImageWrapper
+								src={featuredPost.data.image}
+								basePath={path.join('content/blog/', getDir(featuredPost.id))}
+								alt={featuredPost.data.title}
+								class="absolute inset-0 w-full h-full transition duration-500 group-hover:scale-105"
+							/>
+						) : (
+							<>
+								<div class="flex items-center justify-between text-xs font-mono font-semibold tracking-[0.14em] uppercase text-50">
+									<span>Selected Issue</span>
+									<span class="tabular-nums">
+										{featuredDateParts[0]} / {featuredDateParts[1]}
+									</span>
+								</div>
+								<div class="my-auto py-4">
+									<div class="featured-motif font-bold text-3xl lg:text-4xl leading-none tracking-tight">
+										{featuredCategories[0]}
+									</div>
+									<p class="mt-3 text-xs font-mono text-75 leading-relaxed line-clamp-3">
+										{featuredPost.data.tags.map((tag) => `#${tag}`).join('  ') || description}
+									</p>
+								</div>
+								<div class="flex items-center justify-between text-xs font-medium text-[var(--btn-content)]">
+									<span>点击展开全文</span>
+									<Icon name="material-symbols:chevron-right-rounded" class="text-lg transition group-hover:translate-x-1" />
+								</div>
+							</>
+						)}
+					</a>
+				</article>
+			</section>
+		)}
+
+		<section aria-labelledby="recent-heading">
+			<div class="section-header mb-4 px-1">
+				<h2 id="recent-heading" class="text-lg font-bold text-90 tracking-tight">最近写的</h2>
+				<span class="section-rule" aria-hidden="true"></span>
+				<a
+					href={url('/archives/')}
+					class="text-sm font-medium text-[var(--btn-content)] hover:text-[var(--primary)] transition whitespace-nowrap"
+				>
+					全部 {posts.length} 篇 →
+				</a>
+			</div>
+
+			<div class="card-base divide-y divide-[var(--line-divider)] overflow-hidden">
+				{recentPosts.map((post) => (
+					<a
+						href={post.url}
+						class="recent-row group flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-4 px-5 py-3.5 sm:px-7 sm:py-4 transition hover:bg-[var(--btn-plain-bg-hover)] active:bg-[var(--btn-plain-bg-active)]"
+					>
+						<div class="flex items-center gap-3 min-w-0">
+							<span class="font-mono text-xs text-30 group-hover:text-[var(--primary)] shrink-0 transition">
+								{post.index}
+							</span>
+							<span class="font-semibold text-90 group-hover:text-[var(--primary)] group-hover:translate-x-0.5 transition truncate">
+								{post.title}
+							</span>
+						</div>
+						<div class="flex items-center gap-3 shrink-0 text-xs sm:text-sm text-50 pl-7 sm:pl-0">
+							<span class="hidden md:inline font-mono text-xs text-[var(--btn-content)] opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition">
+								{post.minutes} min →
+							</span>
+							<span class="px-2 py-0.5 rounded-md bg-[var(--btn-regular-bg)] text-[var(--btn-content)] text-xs font-medium">
+								{post.category}
+							</span>
+							<time class="font-mono tabular-nums text-xs sm:text-sm">{post.date}</time>
+						</div>
+					</a>
+				))}
+			</div>
+
+			<div class="mt-3 px-1 flex flex-wrap items-center justify-end gap-4 text-xs sm:text-sm text-50">
+				<a href={url('/archives/')} class="hover:text-[var(--primary)] transition">按年份归档</a>
+				<span aria-hidden="true">·</span>
+				<a href={url('/page/2/')} class="hover:text-[var(--primary)] transition">完整卡片分页浏览</a>
+			</div>
+		</section>
+
+		<section aria-labelledby="topics-heading">
+			<div class="section-header mb-4 px-1">
+				<h2 id="topics-heading" class="text-lg font-bold text-90 tracking-tight">写些什么</h2>
+				<span class="section-rule" aria-hidden="true"></span>
+				<a
+					href={url('/categories/')}
+					class="text-sm font-medium text-[var(--btn-content)] hover:text-[var(--primary)] transition whitespace-nowrap"
+				>
+					全部分类 →
+				</a>
+			</div>
+
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+				{categories.map((cat) => {
+					const meta = categoryDetails[cat.name] ?? {
+						icon: 'material-symbols:folder-outline-rounded',
+						summary: `共收录 ${cat.count} 篇相关文章`,
+						motif: 'misc',
+					};
+					return (
+						<a
+							href={cat.url}
+							data-spotlight
+							class="spotlight-card topic-card card-base relative overflow-hidden p-5 flex items-start justify-between gap-4 transition hover:-translate-y-0.5 active:scale-[0.99] group"
+						>
+							<div class="topic-watermark pointer-events-none" aria-hidden="true">
+								{meta.motif === 'physics' && (
+									<svg viewBox="0 0 120 90" fill="none" class="w-28 h-20">
+										<g stroke="currentColor" stroke-width="1.2">
+											<polygon points="30,14 48,24 48,44 30,54 12,44 12,24" />
+											<polygon points="66,14 84,24 84,44 66,54 48,44 48,24" />
+											<polygon points="48,44 66,54 66,74 48,84 30,74 30,54" />
+											<polygon points="84,44 102,54 102,74 84,84 66,74 66,54" />
+										</g>
+										<g fill="currentColor">
+											<circle cx="30" cy="14" r="2.2" />
+											<circle cx="48" cy="24" r="2.2" />
+											<circle cx="66" cy="14" r="2.2" />
+											<circle cx="48" cy="44" r="2.6" />
+											<circle cx="84" cy="44" r="2.2" />
+											<circle cx="66" cy="54" r="2.2" />
+										</g>
+									</svg>
+								)}
+								{meta.motif === 'math' && (
+									<svg viewBox="0 0 120 90" fill="none" class="w-28 h-20">
+										<path d="M12 72 H108 M26 12 V82" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" />
+										<path d="M26 72 C46 72, 54 68, 68 44 C80 24, 92 18, 108 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+										<circle cx="68" cy="44" r="2.6" fill="currentColor" />
+									</svg>
+								)}
+								{meta.motif === 'cs' && (
+									<svg viewBox="0 0 120 90" fill="none" class="w-28 h-20">
+										<path d="M22 76 V20 M22 52 C42 52, 42 28, 62 28 H96 M22 64 C48 64, 52 54, 78 54 H96" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+										<circle cx="22" cy="24" r="3" fill="currentColor" />
+										<circle cx="62" cy="28" r="3" fill="currentColor" />
+										<circle cx="78" cy="54" r="3" fill="currentColor" />
+										<circle cx="22" cy="72" r="3" fill="currentColor" />
+									</svg>
+								)}
+								{meta.motif === 'misc' && (
+									<svg viewBox="0 0 120 90" fill="none" class="w-28 h-20">
+										<g fill="currentColor">
+											<circle cx="24" cy="24" r="1.6" />
+											<circle cx="44" cy="24" r="1.6" />
+											<circle cx="64" cy="24" r="1.6" />
+											<circle cx="84" cy="24" r="1.6" />
+											<circle cx="24" cy="44" r="1.6" />
+											<circle cx="44" cy="44" r="1.6" />
+											<circle cx="64" cy="44" r="1.6" />
+											<circle cx="84" cy="44" r="1.6" />
+											<circle cx="24" cy="64" r="1.6" />
+											<circle cx="44" cy="64" r="1.6" />
+											<circle cx="64" cy="64" r="1.6" />
+											<circle cx="84" cy="64" r="1.6" />
+										</g>
+									</svg>
+								)}
+							</div>
+
+							<div class="relative z-10 flex items-start gap-3.5 min-w-0">
+								<div class="w-10 h-10 rounded-xl bg-[var(--btn-regular-bg)] text-[var(--btn-content)] flex items-center justify-center shrink-0">
+									<Icon name={meta.icon} class="text-xl" />
+								</div>
+								<div class="min-w-0">
+									<div class="font-bold text-base sm:text-lg text-90 group-hover:text-[var(--primary)] transition">
+										{cat.name}
+									</div>
+									<p class="text-xs sm:text-sm text-50 mt-1 leading-relaxed">
+										{meta.summary}
+									</p>
+								</div>
+							</div>
+							<div class="relative z-10 flex items-center gap-1 shrink-0 text-xs font-mono font-semibold px-2.5 py-1 rounded-lg bg-[var(--btn-regular-bg)] text-[var(--btn-content)]">
+								<span>{cat.count} 篇</span>
+								<Icon name="material-symbols:chevron-right-rounded" class="text-base transition group-hover:translate-x-0.5" />
+							</div>
+						</a>
+					);
+				})}
+			</div>
+
+			<div class="mt-4 px-1 flex flex-wrap items-center gap-2">
+				<span class="text-xs font-medium text-50 mr-1">常用标签</span>
+				{topTags.map((tag) => (
+					<a
+						href={getTagUrl(tag.name)}
+						class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--card-bg)] text-75 hover:text-[var(--primary)] hover:bg-[var(--btn-plain-bg-hover)] transition"
+					>
+						#{tag.name}
+						<span class="ml-1 font-mono text-50">{tag.count}</span>
+					</a>
+				))}
+				<a href={url('/tags/')} class="text-xs font-medium text-[var(--btn-content)] hover:text-[var(--primary)] ml-1 transition">
+					全部 {tags.length} 个 →
+				</a>
+			</div>
+		</section>
+
+		<section aria-labelledby="about-heading" class="card-base p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+			<div class="min-w-0">
+				<h2 id="about-heading" class="text-base sm:text-lg font-bold text-90">
+					写下来，留给以后还在想同一个问题的自己。
+				</h2>
+				<p class="text-sm text-50 mt-1">
+					{profileConfig.name} · {profileConfig.bio}
+				</p>
+			</div>
+
+			<div class="flex flex-wrap items-center gap-2 shrink-0">
+				<a
+					href={url('/about/')}
+					class="btn-regular rounded-xl px-4 h-10 text-sm font-semibold active:scale-95"
+				>
+					关于我
+				</a>
+				<a
+					href={url('/link/')}
+					class="btn-regular rounded-xl px-3.5 h-10 text-sm font-semibold active:scale-95"
+				>
+					友链
+				</a>
+				<a
+					href={url('rss.xml')}
+					target="_blank"
+					rel="noopener"
+					class="btn-regular rounded-xl px-3.5 h-10 text-sm font-semibold active:scale-95"
+				>
+					RSS
+				</a>
+				{profileConfig.links.map((item) => (
+					<a
+						rel="me noopener"
+						aria-label={item.name}
+						href={item.url}
+						target="_blank"
+						class="btn-regular rounded-xl w-10 h-10 active:scale-95"
+					>
+						<Icon name={item.icon} class="text-lg" />
+					</a>
+				))}
+			</div>
+		</section>
+	</div>
 </MainGridLayout>
+
+<script>
+	declare global {
+		interface Window {
+			__homeCleanup?: () => void;
+			__homeHooksBound?: boolean;
+		}
+	}
+
+	function initHomeEffects() {
+		window.__homeCleanup?.();
+
+		const hero = document.getElementById('home-hero');
+		const canvas = document.getElementById('hero-physics-canvas') as HTMLCanvasElement | null;
+		const probe = document.getElementById('hero-primary-probe');
+		const simToggle = document.getElementById('hero-sim-toggle') as HTMLButtonElement | null;
+		const simLabel = document.getElementById('hero-sim-label');
+		const avatarStage = document.getElementById('avatar-stage');
+		const avatarFlipBtn = document.getElementById('avatar-flip-btn') as HTMLButtonElement | null;
+		const spotlightCards = Array.from(document.querySelectorAll<HTMLElement>('[data-spotlight]'));
+
+		if (!hero || !canvas) return;
+
+		const cleanups: Array<() => void> = [];
+
+		// Spotlight glow tracking on featured & category cards
+		spotlightCards.forEach((card) => {
+			const onMove = (e: PointerEvent) => {
+				const rect = card.getBoundingClientRect();
+				card.style.setProperty('--spot-x', `${e.clientX - rect.left}px`);
+				card.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
+			};
+			const onLeave = () => {
+				card.style.removeProperty('--spot-x');
+				card.style.removeProperty('--spot-y');
+			};
+			card.addEventListener('pointermove', onMove, { passive: true });
+			card.addEventListener('pointerleave', onLeave);
+			cleanups.push(() => {
+				card.removeEventListener('pointermove', onMove);
+				card.removeEventListener('pointerleave', onLeave);
+			});
+		});
+
+		// Avatar flip button (touch/keyboard friendly; desktop also flips on hover)
+		if (avatarStage && avatarFlipBtn) {
+			const onFlip = () => {
+				const flipped = avatarStage.classList.toggle('is-flipped');
+				avatarFlipBtn.setAttribute('aria-pressed', flipped ? 'true' : 'false');
+			};
+			avatarFlipBtn.addEventListener('click', onFlip);
+			cleanups.push(() => avatarFlipBtn.removeEventListener('click', onFlip));
+		}
+
+		// 2D hard-disk / hexatic neighbor-bond fluid background
+		const ctx = canvas.getContext('2d');
+		if (ctx) {
+			const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			let running = !reducedMotion;
+			let rafId = 0;
+			let width = 0;
+			let height = 0;
+			let primaryColor = '#6366f1';
+
+			const readPrimaryColor = () => {
+				if (probe) {
+					const resolved = getComputedStyle(probe).color;
+					if (resolved) primaryColor = resolved;
+				}
+			};
+			readPrimaryColor();
+
+			const themeObserver = new MutationObserver(readPrimaryColor);
+			themeObserver.observe(document.documentElement, {
+				attributes: true,
+				attributeFilter: ['class', 'style'],
+			});
+			cleanups.push(() => themeObserver.disconnect());
+
+			interface Disk {
+				x: number;
+				y: number;
+				vx: number;
+				vy: number;
+				r: number;
+			}
+
+			let disks: Disk[] = [];
+			const pointer = { x: -9999, y: -9999, active: false };
+
+			const seedDisks = (w: number, h: number) => {
+				const count = w < 640 ? 20 : 34;
+				disks = [];
+				for (let i = 0; i < count; i++) {
+					const r = 4.5 + (i % 4) * 1.4;
+					const angle = (i * 2.39996) % (Math.PI * 2);
+					const speed = 0.28 + (i % 5) * 0.08;
+					disks.push({
+						x: r + Math.random() * Math.max(10, w - 2 * r),
+						y: r + Math.random() * Math.max(10, h - 2 * r),
+						vx: Math.cos(angle) * speed,
+						vy: Math.sin(angle) * speed,
+						r,
+					});
+				}
+			};
+
+			const resizeCanvas = () => {
+				const rect = hero.getBoundingClientRect();
+				const dpr = Math.min(window.devicePixelRatio || 1, 2);
+				width = Math.max(1, rect.width);
+				height = Math.max(1, rect.height);
+				canvas.width = Math.round(width * dpr);
+				canvas.height = Math.round(height * dpr);
+				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+				if (disks.length === 0) {
+					seedDisks(width, height);
+				} else {
+					for (const d of disks) {
+						d.x = Math.min(Math.max(d.r, d.x), width - d.r);
+						d.y = Math.min(Math.max(d.r, d.y), height - d.r);
+					}
+				}
+			};
+
+			resizeCanvas();
+			const resizeObserver = new ResizeObserver(resizeCanvas);
+			resizeObserver.observe(hero);
+			cleanups.push(() => resizeObserver.disconnect());
+
+			const stepPhysics = () => {
+				const n = disks.length;
+				for (let i = 0; i < n; i++) {
+					const a = disks[i];
+					if (pointer.active) {
+						const dx = a.x - pointer.x;
+						const dy = a.y - pointer.y;
+						const distSq = dx * dx + dy * dy;
+						if (distSq > 1 && distSq < 130 * 130) {
+							const dist = Math.sqrt(distSq);
+							const force = ((130 - dist) / 130) * 0.14;
+							a.vx += (dx / dist) * force;
+							a.vy += (dy / dist) * force;
+						}
+					}
+
+					// Gentle thermal nudge + thermostat toward comfortable speed
+					a.vx += (Math.random() - 0.5) * 0.014;
+					a.vy += (Math.random() - 0.5) * 0.014;
+					const speed = Math.hypot(a.vx, a.vy);
+					if (speed > 1.25) {
+						a.vx *= 0.94;
+						a.vy *= 0.94;
+					} else if (speed < 0.18 && speed > 0.001) {
+						a.vx *= 1.03;
+						a.vy *= 1.03;
+					}
+
+					a.x += a.vx;
+					a.y += a.vy;
+
+					if (a.x < a.r) {
+						a.x = a.r;
+						a.vx = Math.abs(a.vx);
+					} else if (a.x > width - a.r) {
+						a.x = width - a.r;
+						a.vx = -Math.abs(a.vx);
+					}
+					if (a.y < a.r) {
+						a.y = a.r;
+						a.vy = Math.abs(a.vy);
+					} else if (a.y > height - a.r) {
+						a.y = height - a.r;
+						a.vy = -Math.abs(a.vy);
+					}
+				}
+
+				// Elastic equal-mass hard-disk collisions
+				for (let i = 0; i < n; i++) {
+					for (let j = i + 1; j < n; j++) {
+						const a = disks[i];
+						const b = disks[j];
+						const dx = b.x - a.x;
+						const dy = b.y - a.y;
+						const minDist = a.r + b.r;
+						const distSq = dx * dx + dy * dy;
+						if (distSq > 0 && distSq < minDist * minDist) {
+							const dist = Math.sqrt(distSq);
+							const nx = dx / dist;
+							const ny = dy / dist;
+							const overlap = (minDist - dist) * 0.5;
+							a.x -= nx * overlap;
+							a.y -= ny * overlap;
+							b.x += nx * overlap;
+							b.y += ny * overlap;
+
+							const dvx = a.vx - b.vx;
+							const dvy = a.vy - b.vy;
+							const vn = dvx * nx + dvy * ny;
+							if (vn > 0) {
+								a.vx -= vn * nx;
+								a.vy -= vn * ny;
+								b.vx += vn * nx;
+								b.vy += vn * ny;
+							}
+						}
+					}
+				}
+			};
+
+			const drawFrame = () => {
+				ctx.clearRect(0, 0, width, height);
+				const isDark = document.documentElement.classList.contains('dark');
+				const bondRange = width < 640 ? 68 : 84;
+				const baseDiskAlpha = isDark ? 0.19 : 0.14;
+				const baseBondAlpha = isDark ? 0.22 : 0.16;
+
+				ctx.strokeStyle = primaryColor;
+				ctx.lineWidth = 1;
+				for (let i = 0; i < disks.length; i++) {
+					for (let j = i + 1; j < disks.length; j++) {
+						const a = disks[i];
+						const b = disks[j];
+						const dx = b.x - a.x;
+						const dy = b.y - a.y;
+						const dist = Math.hypot(dx, dy);
+						if (dist < bondRange) {
+							ctx.globalAlpha = baseBondAlpha * (1 - dist / bondRange);
+							ctx.beginPath();
+							ctx.moveTo(a.x, a.y);
+							ctx.lineTo(b.x, b.y);
+							ctx.stroke();
+						}
+					}
+				}
+
+				ctx.fillStyle = primaryColor;
+				ctx.strokeStyle = primaryColor;
+				ctx.lineWidth = 1;
+				for (const d of disks) {
+					ctx.globalAlpha = baseDiskAlpha;
+					ctx.beginPath();
+					ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+					ctx.fill();
+
+					ctx.globalAlpha = baseDiskAlpha * 1.45;
+					ctx.stroke();
+				}
+
+				if (pointer.active) {
+					ctx.globalAlpha = isDark ? 0.18 : 0.14;
+					ctx.beginPath();
+					ctx.arc(pointer.x, pointer.y, 44, 0, Math.PI * 2);
+					ctx.stroke();
+				}
+				ctx.globalAlpha = 1;
+			};
+
+			const tick = () => {
+				if (!running) return;
+				stepPhysics();
+				drawFrame();
+				rafId = window.requestAnimationFrame(tick);
+			};
+
+			const syncToggleUI = () => {
+				if (!simToggle || !simLabel) return;
+				simToggle.setAttribute('aria-pressed', running ? 'true' : 'false');
+				simToggle.classList.toggle('is-paused', !running);
+				simLabel.textContent = running ? '硬球流体 · 互动' : '硬球流体 · 已暂停';
+			};
+
+			const onHeroPointerMove = (e: PointerEvent) => {
+				const rect = hero.getBoundingClientRect();
+				pointer.x = e.clientX - rect.left;
+				pointer.y = e.clientY - rect.top;
+				pointer.active = true;
+			};
+			const onHeroPointerLeave = () => {
+				pointer.active = false;
+			};
+			hero.addEventListener('pointermove', onHeroPointerMove, { passive: true });
+			hero.addEventListener('pointerleave', onHeroPointerLeave);
+			cleanups.push(() => {
+				hero.removeEventListener('pointermove', onHeroPointerMove);
+				hero.removeEventListener('pointerleave', onHeroPointerLeave);
+			});
+
+			if (simToggle) {
+				const onToggle = () => {
+					running = !running;
+					syncToggleUI();
+					if (running) {
+						window.cancelAnimationFrame(rafId);
+						tick();
+					} else {
+						window.cancelAnimationFrame(rafId);
+						drawFrame();
+					}
+				};
+				simToggle.addEventListener('click', onToggle);
+				cleanups.push(() => simToggle.removeEventListener('click', onToggle));
+			}
+
+			const onVisibility = () => {
+				if (document.hidden) {
+					window.cancelAnimationFrame(rafId);
+				} else if (running) {
+					window.cancelAnimationFrame(rafId);
+					tick();
+				}
+			};
+			document.addEventListener('visibilitychange', onVisibility);
+			cleanups.push(() => document.removeEventListener('visibilitychange', onVisibility));
+
+			syncToggleUI();
+			drawFrame();
+			if (running) tick();
+			cleanups.push(() => window.cancelAnimationFrame(rafId));
+		}
+
+		window.__homeCleanup = () => {
+			cleanups.forEach((fn) => fn());
+		};
+	}
+
+	initHomeEffects();
+
+	if (!window.__homeHooksBound) {
+		window.__homeHooksBound = true;
+		const bindSwup = () => {
+			window.swup?.hooks?.on('content:replace', () => {
+				window.__homeCleanup?.();
+			}, { before: true });
+			window.swup?.hooks?.on('page:view', initHomeEffects);
+		};
+		if (window.swup?.hooks) {
+			bindSwup();
+		} else {
+			document.addEventListener('swup:enable', bindSwup, { once: true });
+		}
+	}
+</script>
+
+<style>
+	.home-hero {
+		position: relative;
+		isolation: isolate;
+		background-image: radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--primary) 16%, transparent), transparent 68%);
+	}
+
+	.home-hero::before {
+		position: absolute;
+		inset: 0 0 0 40%;
+		z-index: 0;
+		content: '';
+		background-image: radial-gradient(var(--primary) 0.8px, transparent 0.8px);
+		background-size: 1rem 1rem;
+		mask-image: linear-gradient(125deg, transparent 28%, black);
+		opacity: 0.22;
+		pointer-events: none;
+	}
+
+	.hero-canvas {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		z-index: 1;
+		pointer-events: none;
+	}
+
+	.hero-eyebrow {
+		color: var(--btn-content);
+	}
+
+	.hero-title {
+		font-size: clamp(1.7rem, 3.3vw, 2.45rem);
+		line-height: 1.18;
+	}
+
+	.hero-title span {
+		display: block;
+		color: var(--btn-content);
+		font-size: 1.55em;
+		line-height: 1.05;
+		letter-spacing: -0.05em;
+	}
+
+	.hero-description {
+		line-height: 1.75;
+		max-width: 38rem;
+	}
+
+	.hero-sim-pill {
+		background-color: var(--btn-regular-bg);
+		color: var(--btn-content);
+		border: 1px solid color-mix(in oklab, var(--primary) 24%, transparent);
+	}
+
+	.hero-sim-pill:hover {
+		background-color: var(--btn-regular-bg-hover);
+	}
+
+	.sim-dot {
+		width: 0.45rem;
+		height: 0.45rem;
+		border-radius: 9999px;
+		background-color: var(--primary);
+		box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 24%, transparent);
+	}
+
+	.hero-sim-pill.is-paused .sim-dot {
+		opacity: 0.45;
+		box-shadow: none;
+	}
+
+	/* 3D Flip Avatar Card */
+	.avatar-stage {
+		perspective: 960px;
+	}
+
+	.avatar-card {
+		position: relative;
+		transform-style: preserve-3d;
+		transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	@media (hover: hover) {
+		.avatar-stage:hover .avatar-card {
+			transform: rotateY(180deg);
+		}
+	}
+
+	.avatar-stage.is-flipped .avatar-card,
+	.avatar-stage:focus-within .avatar-card {
+		transform: rotateY(180deg);
+	}
+
+	.avatar-face {
+		position: absolute;
+		inset: 0;
+		backface-visibility: hidden;
+		-webkit-backface-visibility: hidden;
+	}
+
+	.avatar-front {
+		pointer-events: auto;
+	}
+
+	.avatar-back {
+		transform: rotateY(180deg);
+		pointer-events: none;
+		background:
+			radial-gradient(circle at 85% 15%, color-mix(in oklab, var(--primary) 26%, transparent), transparent 65%),
+			var(--card-bg);
+	}
+
+	@media (hover: hover) {
+		.avatar-stage:hover .avatar-front {
+			pointer-events: none;
+		}
+		.avatar-stage:hover .avatar-back {
+			pointer-events: auto;
+		}
+	}
+
+	.avatar-stage.is-flipped .avatar-front,
+	.avatar-stage:focus-within .avatar-front {
+		pointer-events: none;
+	}
+
+	.avatar-stage.is-flipped .avatar-back,
+	.avatar-stage:focus-within .avatar-back {
+		pointer-events: auto;
+	}
+
+	.avatar-badge {
+		position: absolute;
+		left: 0.5rem;
+		bottom: 0.5rem;
+		background-color: color-mix(in oklab, var(--card-bg) 82%, transparent);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+		color: var(--btn-content);
+		border: 1px solid color-mix(in oklab, var(--line-color) 70%, transparent);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.avatar-card {
+			transition: none;
+		}
+	}
+
+	.section-header {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
+	.section-rule {
+		flex: 1;
+		border-top: 1px solid var(--line-color);
+	}
+
+	.featured-visual {
+		background-color: color-mix(in oklab, var(--primary) 8%, var(--card-bg));
+		background-image:
+			radial-gradient(circle at 85% 20%, color-mix(in oklab, var(--primary) 22%, transparent), transparent 60%),
+			radial-gradient(var(--primary) 0.75px, transparent 0.75px);
+		background-size: auto, 1.1rem 1.1rem;
+		border-left: 1px solid var(--line-divider);
+	}
+
+	.featured-motif {
+		color: var(--btn-content);
+	}
+
+	/* Spotlight Glow + Category Watermarks */
+	.spotlight-card {
+		position: relative;
+		isolation: isolate;
+		border: 1px solid color-mix(in oklab, var(--line-color) 65%, transparent);
+		transition: transform 0.22s ease, border-color 0.22s ease, background-color 0.2s ease;
+	}
+
+	.spotlight-card::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 0.25s ease;
+		background: radial-gradient(
+			320px circle at var(--spot-x, -999px) var(--spot-y, -999px),
+			color-mix(in oklab, var(--primary) 16%, transparent),
+			transparent 65%
+		);
+	}
+
+	.spotlight-card:hover {
+		border-color: color-mix(in oklab, var(--primary) 42%, transparent);
+	}
+
+	.spotlight-card:hover::after {
+		opacity: 1;
+	}
+
+	.topic-watermark {
+		position: absolute;
+		right: 0.5rem;
+		bottom: -0.25rem;
+		z-index: 0;
+		color: var(--primary);
+		opacity: 0.1;
+		transition: opacity 0.25s ease, transform 0.35s ease;
+	}
+
+	.topic-card:hover .topic-watermark {
+		opacity: 0.2;
+		transform: translate(-2px, -2px) scale(1.05);
+	}
+</style>

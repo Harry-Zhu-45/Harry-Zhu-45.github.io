@@ -20,22 +20,23 @@ let links: NavBarLink[] = navBarConfig.links.map(
 	},
 );
 ---
-<div id="navbar" class="z-50 onload-animation">
-    <div class="absolute h-8 left-0 right-0 -top-8 bg-[var(--card-bg)] transition"></div> <!-- used for onload animation -->
+<div id="navbar" class="z-50 onload-animation md:pt-3">
+    <div class="absolute h-8 left-0 right-0 -top-8 bg-[var(--card-bg)] transition md:hidden"></div> <!-- used for onload animation -->
     <div class:list={[
         className,
-        "card-base !overflow-visible max-w-[var(--page-width)] h-[4.5rem] !rounded-t-none mx-auto flex items-center justify-between px-4"]}>
-        <a href={url('/')} class="btn-plain scale-animation rounded-lg h-[3.25rem] px-5 font-bold active:scale-95">
+        "navbar-glass !overflow-visible max-w-[var(--page-width)] h-[4.25rem] !rounded-t-none md:!rounded-2xl mx-auto flex items-center justify-between px-4"]}>
+        <a href={url('/')} class="btn-plain scale-animation rounded-lg h-[3rem] px-4 font-bold active:scale-95">
             <div class="flex flex-row text-[var(--primary)] items-center text-md">
                 <Icon name="material-symbols:home-outline-rounded" class="text-[1.75rem] mb-1 mr-2" />
                 {siteConfig.title}
             </div>
         </a>
-        <div class="hidden md:flex">
+        <div class="hidden md:flex items-center gap-0.5">
             {links.map((l) => {
                 return <a aria-label={l.name} href={l.external ? l.url : url(l.url)} target={l.external ? "_blank" : null}
                           data-no-swup={l.noSwup ? '' : undefined}
-                          class="btn-plain scale-animation rounded-lg h-11 font-bold px-5 active:scale-95"
+                          data-nav-link={l.external ? undefined : url(l.url)}
+                          class="nav-item-link btn-plain scale-animation rounded-xl h-10 font-bold px-2.5 lg:px-4 whitespace-nowrap active:scale-95"
                 >
                     <div class="flex items-center">
                         {l.name}
@@ -103,7 +104,60 @@ function loadButtonScript() {
 }
 
 loadButtonScript();
+
+function normalizeNavPath(pathname: string) {
+    return pathname.replace(/\/+$/, '') || '/';
+}
+
+function updateActiveNavLink() {
+    const current = normalizeNavPath(window.location.pathname);
+    document.querySelectorAll<HTMLAnchorElement>('.nav-item-link[data-nav-link]').forEach((link) => {
+        const target = normalizeNavPath(link.getAttribute('data-nav-link') || '/');
+        const isActive = target === '/'
+            ? current === '/'
+            : current === target || current.startsWith(`${target}/`);
+        link.classList.toggle('is-active-nav', isActive);
+    });
+}
+
+updateActiveNavLink();
+const bindSwupNav = () => {
+    window.swup?.hooks?.on('page:view', updateActiveNavLink);
+};
+if (window.swup?.hooks) {
+    bindSwupNav();
+} else {
+    document.addEventListener('swup:enable', bindSwupNav, { once: true });
+}
 </script>
+
+<style>
+    .navbar-glass {
+        border-radius: var(--radius-large);
+        background-color: color-mix(in oklab, var(--card-bg) 82%, transparent);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border: 1px solid color-mix(in oklab, var(--line-color) 85%, transparent);
+        border-top-width: 0;
+        box-shadow: 0 10px 30px -14px rgba(15, 23, 42, 0.16);
+        transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    @media (min-width: 768px) {
+        .navbar-glass {
+            border-top-width: 1px;
+        }
+    }
+
+    :global(.dark) .navbar-glass {
+        box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.45);
+    }
+
+    .nav-item-link.is-active-nav {
+        background-color: var(--btn-regular-bg);
+        color: var(--btn-content);
+    }
+</style>
 
 {import.meta.env.PROD && <script is:inline define:vars={{scriptUrl: url('/pagefind/pagefind.js')}}>
 async function loadPagefind() {

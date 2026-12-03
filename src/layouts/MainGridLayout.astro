@@ -23,6 +23,7 @@ interface Props {
 	setOGTypeArticle?: boolean;
 	noindex?: boolean;
 	headings?: MarkdownHeading[];
+	singleColumn?: boolean;
 }
 
 const {
@@ -33,6 +34,7 @@ const {
 	setOGTypeArticle,
 	noindex,
 	headings = [],
+	singleColumn,
 } = Astro.props;
 const hasBannerCredit =
 	siteConfig.banner.enable && siteConfig.banner.credit.enable;
@@ -40,10 +42,12 @@ const hasBannerLink = !!siteConfig.banner.credit.url;
 
 const mainPanelTop = siteConfig.banner.enable
 	? `calc(${BANNER_HEIGHT}vh - ${MAIN_PANEL_OVERLAPS_BANNER_HEIGHT}rem)`
-	: "5.5rem";
+	: "6rem";
 ---
 
 <Layout title={title} banner={banner} description={description} lang={lang} setOGTypeArticle={setOGTypeArticle} noindex={noindex}>
+
+<a href="#swup-container" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-lg focus:bg-[var(--card-bg)] focus:px-4 focus:py-2 focus:text-90 focus:shadow-lg focus:ring-2 focus:ring-[var(--primary)]">跳到正文</a>
 
 <!-- Navbar -->
 <slot slot="head" name="head"></slot>
@@ -84,11 +88,13 @@ const mainPanelTop = siteConfig.banner.enable
 
             <SideBar class="mb-4 row-start-2 row-end-3 col-span-2 lg:row-start-1 lg:row-end-2 lg:col-span-1 lg:max-w-[17.5rem] onload-animation" headings={headings}></SideBar>
 
-            <main id="swup-container" class="transition-swup-fade col-span-2 lg:col-span-1 overflow-hidden">
+            <main id="swup-container" tabindex="-1" data-single-column={singleColumn ? '' : undefined} class="transition-swup-fade col-span-2 lg:col-span-1 overflow-hidden">
                 <div id="content-wrapper" class="onload-animation">
                     <!-- the overflow-hidden here prevent long text break the layout-->
                     <!-- make id different from windows.swup global property -->
-                    {!setOGTypeArticle && <h1 class="card-base p-4 mb-4 text-2xl font-bold text-90">{title || siteConfig.title}</h1>}
+                    <slot name="heading">
+                        {!setOGTypeArticle && <h1 class="card-base p-4 mb-4 text-2xl font-bold text-90">{title || siteConfig.title}</h1>}
+                    </slot>
                     <slot></slot>
                     <div class="footer col-span-2 onload-animation hidden lg:block">
                         <Footer></Footer>
@@ -126,3 +132,23 @@ const mainPanelTop = siteConfig.banner.enable
     </div>
 </div>
 </Layout>
+
+<style>
+    /* Swup replaces main, while the sidebar stays in place. */
+    #main-grid:has(> main[data-single-column]) {
+        grid-template-rows: auto;
+    }
+
+    #main-grid:has(> main[data-single-column]) > :global(#sidebar) {
+        display: none;
+    }
+
+    main[data-single-column] {
+        grid-column: 1 / -1;
+    }
+
+    main[data-single-column] > #content-wrapper {
+        max-width: 58rem;
+        margin-inline: auto;
+    }
+</style>

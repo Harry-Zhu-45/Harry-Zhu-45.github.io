@@ -1,0 +1,333 @@
+---
+import ImageWrapper from '@components/misc/ImageWrapper.astro';
+import { licenseConfig, profileConfig, siteConfig } from '@/config';
+import MainGridLayout from '@layouts/MainGridLayout.astro';
+import { getCategoryList, getSortedPosts } from '@utils/content-utils';
+import { getPostUrlBySlug, url } from '@utils/url-utils';
+import { Icon } from 'astro-icon/components';
+
+const description = '武汉大学物理学研究生，研究软凝聚态物理与硬粒子体系自由能计算，平时写点物理、数学与计算机笔记。';
+
+const posts = await getSortedPosts();
+const categories = await getCategoryList();
+
+const highlightIds = [
+	'build_hoomd_from_source',
+	'translate/KTHNY理论',
+	'other/一个光滑但不解析的函数',
+	'software/今天吃什么',
+];
+
+const highlightedPosts = highlightIds
+	.map((id) => posts.find((post) => post.id === id))
+	.filter((post): post is NonNullable<typeof post> => Boolean(post))
+	.map((post) => ({
+		title: post.data.title,
+		category: post.data.categories[0] ?? '笔记',
+		url: getPostUrlBySlug(post.id, post.data.pubDate),
+	}));
+
+const projects = [
+	{
+		name: '今天吃什么',
+		tag: '站内应用',
+		summary: '纯静态离线随机点餐小网页，数据存在本地 IndexedDB，支持别名搜索和选择统计。',
+		href: url('/eat/'),
+		external: false,
+		noSwup: true,
+	},
+	{
+		name: 'hoomd-blue #2163',
+		tag: '上游贡献',
+		summary: '为软物质模拟引擎 HOOMD-blue 补充 FreeVolume 导出名校验并解决已有导出名冲突。',
+		href: 'https://github.com/glotzerlab/hoomd-blue/pull/2163',
+		external: true,
+		noSwup: false,
+	},
+	{
+		name: 'Particle-Physics-Notes',
+		tag: 'LaTeX 笔记',
+		summary: '粒子物理学习笔记，用 LaTeX 整理基础概念、对称性与规范机制等内容。',
+		href: 'https://github.com/Harry-Zhu-45/Particle-Physics-Notes',
+		external: true,
+		noSwup: false,
+	},
+	{
+		name: 'CP_works',
+		tag: '计算物理',
+		summary: '计算物理课程相关代码，包含教材示例复现以及自己编写的数值求解实现。',
+		href: 'https://github.com/Harry-Zhu-45/CP_works',
+		external: true,
+		noSwup: false,
+	},
+	{
+		name: 'check_arxiv',
+		tag: '效率脚本',
+		summary: '批量检查收藏列表里的 arXiv 预印本是否已经正式见刊发表的小工具。',
+		href: 'https://github.com/Harry-Zhu-45/check_arxiv',
+		external: true,
+		noSwup: false,
+	},
+	{
+		name: 'v-14-mine',
+		tag: '小工具',
+		summary: '一个扫雷求解器实现，用来练手逻辑推理与自动化求解思路。',
+		href: 'https://github.com/Harry-Zhu-45/v-14-mine',
+		external: true,
+		noSwup: false,
+	},
+];
+
+const toolGroups = [
+	{
+		label: '模拟与计算',
+		items: ['HOOMD-blue', 'Python', 'C++', 'MATLAB', 'Mathematica'],
+	},
+	{
+		label: '写作与环境',
+		items: ['LaTeX', 'Matplotlib', 'Linux', 'Git', 'Docker'],
+	},
+];
+---
+
+<MainGridLayout singleColumn title="关于" description={description}>
+	<header slot="heading" class="about-hero card-base mb-8 p-6 sm:p-8 md:p-10">
+		<div class="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-6 sm:gap-8">
+			<div class="flex-1 min-w-0">
+				<p class="about-eyebrow text-xs font-semibold tracking-[0.16em] uppercase">
+					About · {siteConfig.title}
+				</p>
+				<h1
+					data-pagefind-body
+					data-pagefind-weight="10"
+					data-pagefind-meta="title"
+					class="text-2xl sm:text-3xl md:text-4xl font-bold text-90 mt-3 leading-tight"
+				>
+					你好，我是祝茗（Harry Zhu）
+				</h1>
+				<p class="text-75 mt-4 leading-relaxed max-w-2xl">
+					武汉大学物理学研究生，研究方向是软凝聚态物理与硬粒子体系的自由能计算。平时在 GPU 分子动力学 / 蒙特卡洛模拟、数学推导和折腾 Linux 与开发工具之间来回切换。
+				</p>
+				<div class="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-50">
+					<span>软凝聚态物理</span>
+					<span aria-hidden="true">·</span>
+					<span>HOOMD-blue</span>
+					<span aria-hidden="true">·</span>
+					<span>{posts.length} 篇日志</span>
+					<span aria-hidden="true">·</span>
+					<span>{categories.length} 个分类</span>
+				</div>
+			</div>
+
+			<div class="shrink-0 self-start sm:self-center">
+				<div class="w-24 h-24 sm:w-32 sm:h-32 md:w-36 md:h-36 rounded-2xl overflow-hidden ring-1 ring-black/10 dark:ring-white/10 shadow-sm">
+					<ImageWrapper
+						src={profileConfig.avatar || ''}
+						alt={profileConfig.name}
+						class="w-full h-full"
+					/>
+				</div>
+			</div>
+		</div>
+	</header>
+
+	<div class="about-sections flex flex-col gap-8" data-pagefind-body>
+		<section aria-labelledby="intro-heading" class="card-base p-6 sm:p-8">
+			<div class="section-header mb-4">
+				<h2 id="intro-heading" class="text-lg font-bold text-90 tracking-tight">我在做什么，这里记什么</h2>
+				<span class="section-rule" aria-hidden="true"></span>
+			</div>
+
+			<div class="space-y-4 text-75 leading-[1.85]">
+				<p>
+					课题上主要关注<strong class="text-90 font-semibold">硬粒子体系的相行为与自由能计算</strong>，平时重度使用软物质模拟引擎 <strong class="text-90 font-semibold">HOOMD-blue</strong>，偶尔也会沿着具体问题往底层代码里挖一挖（比如之前给上游提过一个 <a href="https://github.com/glotzerlab/hoomd-blue/pull/2163" target="_blank" rel="noopener" class="text-[var(--btn-content)] font-medium hover:underline">FreeVolume 导出名校验的 PR #2163</a>）。
+				</p>
+				<p>
+					这个博客最早从 Hexo 迁到 Astro，后来索性按自己顺手的方式慢慢改版。写在这里的大多是需要过段时间回头翻的东西：相变和统计力学笔记、上课或讲座里遇到的漂亮数学例子、编译和工作流踩坑，以及像「今天吃什么」这种单纯图省事的小网页。
+				</p>
+			</div>
+
+			{highlightedPosts.length > 0 && (
+				<div class="mt-6 pt-5 border-t border-[var(--line-divider)]">
+					<div class="text-xs font-semibold tracking-wider uppercase text-50 mb-3">
+						从这几篇开始认识这里
+					</div>
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+						{highlightedPosts.map((post) => (
+							<a
+								href={post.url}
+								class="group flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[var(--btn-regular-bg)]/55 hover:bg-[var(--btn-regular-bg)] transition"
+							>
+								<div class="min-w-0">
+									<div class="text-xs font-medium text-[var(--btn-content)]">{post.category}</div>
+									<div class="text-sm font-semibold text-90 group-hover:text-[var(--primary)] truncate transition mt-0.5">
+										{post.title}
+									</div>
+								</div>
+								<Icon name="material-symbols:chevron-right-rounded" class="text-lg text-[var(--btn-content)] shrink-0 transition group-hover:translate-x-0.5" />
+							</a>
+						))}
+					</div>
+				</div>
+			)}
+		</section>
+
+		<section aria-labelledby="projects-heading">
+			<div class="section-header mb-4 px-1">
+				<h2 id="projects-heading" class="text-lg font-bold text-90 tracking-tight">做过的一些东西</h2>
+				<span class="section-rule" aria-hidden="true"></span>
+				<a
+					href="https://github.com/Harry-Zhu-45"
+					target="_blank"
+					rel="noopener"
+					class="text-sm font-medium text-[var(--btn-content)] hover:text-[var(--primary)] transition whitespace-nowrap"
+				>
+					GitHub 主页 →
+				</a>
+			</div>
+
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+				{projects.map((item) => (
+					<a
+						href={item.href}
+						target={item.external ? '_blank' : undefined}
+						rel={item.external ? 'noopener' : undefined}
+						data-no-swup={item.noSwup ? '' : undefined}
+						class="card-base p-5 flex flex-col justify-between gap-3 transition hover:bg-[var(--btn-card-bg-hover)] active:bg-[var(--btn-card-bg-active)] active:scale-[0.99] group"
+					>
+						<div>
+							<div class="flex items-center justify-between gap-2">
+								<span class="font-bold text-base text-90 group-hover:text-[var(--primary)] transition">
+									{item.name}
+								</span>
+								<span class="px-2 py-0.5 rounded-md bg-[var(--btn-regular-bg)] text-[var(--btn-content)] text-xs font-medium shrink-0">
+									{item.tag}
+								</span>
+							</div>
+							<p class="text-sm text-50 mt-2 leading-relaxed">
+								{item.summary}
+							</p>
+						</div>
+						<div class="flex items-center gap-1 text-xs font-medium text-[var(--btn-content)]">
+							<span>{item.external ? '查看仓库 / PR' : '直接打开'}</span>
+							<Icon
+								name={item.external ? 'fa6-solid:arrow-up-right-from-square' : 'material-symbols:chevron-right-rounded'}
+								class="text-xs transition group-hover:translate-x-0.5"
+							/>
+						</div>
+					</a>
+				))}
+			</div>
+
+			<p class="mt-3 px-1 text-xs sm:text-sm text-50">
+				另外在 GitHub 上还放着《固体物理学》（陆栋、蒋平、徐志中）课后习题整理 <a href="https://github.com/Harry-Zhu-45" target="_blank" rel="noopener" class="text-[var(--btn-content)] hover:underline">Solid-State-Physics-Answer</a> 等笔记仓库。
+			</p>
+		</section>
+
+		<section aria-labelledby="setup-heading" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+			<div class="card-base p-6">
+				<h2 id="setup-heading" class="text-base font-bold text-90 mb-4">常用工具</h2>
+				<div class="space-y-4">
+					{toolGroups.map((group) => (
+						<div>
+							<div class="text-xs font-medium text-50 mb-2">{group.label}</div>
+							<div class="flex flex-wrap gap-2">
+								{group.items.map((tool) => (
+									<span class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--btn-regular-bg)] text-[var(--btn-content)]">
+										{tool}
+									</span>
+								))}
+							</div>
+						</div>
+					))}
+				</div>
+			</div>
+
+			<div class="card-base p-6 flex flex-col justify-between gap-4">
+				<div>
+					<h2 class="text-base font-bold text-90 mb-3">关于本站</h2>
+					<ul class="space-y-2 text-sm text-75 leading-relaxed">
+						<li>• 使用 <a href="https://astro.build" target="_blank" rel="noopener" class="text-[var(--btn-content)] hover:underline">Astro</a> 与 <a href="https://github.com/saicaca/fuwari" target="_blank" rel="noopener" class="text-[var(--btn-content)] hover:underline">Fuwari</a> 主题搭建，静态托管在 GitHub Pages。</li>
+						<li>• 支持站内全文搜索（Pagefind）、明暗模式切换、数学公式渲染与 <a href={url('rss.xml')} target="_blank" rel="noopener" class="text-[var(--btn-content)] hover:underline">RSS</a> 订阅。</li>
+						{licenseConfig.enable && (
+							<li>
+								• 本站内容除另有说明外，采用 <a href={licenseConfig.url} target="_blank" rel="noopener" class="text-[var(--btn-content)] hover:underline">{licenseConfig.name}</a> 许可协议。
+							</li>
+						)}
+					</ul>
+				</div>
+
+				<div class="pt-2 border-t border-[var(--line-divider)] flex flex-wrap gap-3 text-xs font-medium">
+					<a href={url('/archives/')} class="text-[var(--btn-content)] hover:underline">全部归档 →</a>
+					<a href={url('/tags/')} class="text-[var(--btn-content)] hover:underline">标签索引 →</a>
+					<a href={url('/link/')} class="text-[var(--btn-content)] hover:underline">友情链接 →</a>
+				</div>
+			</div>
+		</section>
+
+		<section aria-labelledby="contact-heading" class="card-base p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+			<div class="min-w-0">
+				<h2 id="contact-heading" class="text-base sm:text-lg font-bold text-90">
+					欢迎交流
+				</h2>
+				<p class="text-sm text-50 mt-1">
+					不管是软物质模拟、文章勘误，还是交换友链，都可以通过邮件或 GitHub 找到我。
+				</p>
+			</div>
+
+			<div class="flex flex-wrap items-center gap-2 shrink-0">
+				<a href={url('/link/')} class="btn-regular rounded-xl px-4 h-10 text-sm font-semibold active:scale-95">
+					友链
+				</a>
+				<a href={url('rss.xml')} target="_blank" rel="noopener" class="btn-regular rounded-xl px-3.5 h-10 text-sm font-semibold active:scale-95">
+					RSS
+				</a>
+				{profileConfig.links.map((item) => (
+					<a
+						rel="me noopener"
+						aria-label={item.name}
+						href={item.url}
+						target="_blank"
+						class="btn-regular rounded-xl w-10 h-10 active:scale-95"
+					>
+						<Icon name={item.icon} class="text-lg" />
+					</a>
+				))}
+			</div>
+		</section>
+	</div>
+</MainGridLayout>
+
+<style>
+	.about-hero {
+		position: relative;
+		isolation: isolate;
+		background-image: radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--primary) 14%, transparent), transparent 68%);
+	}
+
+	.about-hero::before {
+		position: absolute;
+		inset: 0 0 0 42%;
+		z-index: -1;
+		content: '';
+		background-image: radial-gradient(var(--primary) 0.8px, transparent 0.8px);
+		background-size: 1rem 1rem;
+		mask-image: linear-gradient(125deg, transparent 28%, black);
+		opacity: 0.24;
+	}
+
+	.about-eyebrow {
+		color: var(--btn-content);
+	}
+
+	.section-header {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
+	.section-rule {
+		flex: 1;
+		border-top: 1px solid var(--line-color);
+	}
+</style>
