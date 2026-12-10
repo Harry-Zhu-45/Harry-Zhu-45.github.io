@@ -23,10 +23,10 @@ const postUrlText = decodeURIComponent(postUrl);
     <div class="transition font-bold text-black/75 dark:text-white/75">
         {title}
     </div>
-    <a href={postUrl} class="link text-[var(--primary)]">
+    <a href={postUrl} class="link text-[var(--primary)] [overflow-wrap:anywhere]">
         {postUrlText}
     </a>
-    <div class="flex gap-6 mt-2">
+    <div class="flex flex-wrap gap-x-6 gap-y-2 mt-2">
         <div>
             <div class="transition text-black/30 dark:text-white/30 text-sm">{i18n(I18nKey.author)}</div>
             <div class="transition text-black/75 dark:text-white/75 line-clamp-2">{profileConf.name}</div>

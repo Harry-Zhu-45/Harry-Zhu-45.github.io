@@ -8,6 +8,7 @@ import License from '@components/misc/License.astro';
 import Markdown from '@components/misc/Markdown.astro';
 import PostMetadata from '@components/PostMeta.astro';
 import ImageWrapper from '@components/misc/ImageWrapper.astro';
+import TOC from '@components/widget/TOC.astro';
 import MainGridLayout from '@layouts/MainGridLayout.astro';
 import { getSortedPosts } from '@utils/content-utils';
 import { dateParts } from '@utils/date';
@@ -27,11 +28,12 @@ export const getStaticPaths = (async () => {
 
 const { entry } = Astro.props;
 const { Content, headings, remarkPluginFrontmatter } = await render(entry);
+const description = entry.data.description.trim() || remarkPluginFrontmatter.excerpt?.trim() || entry.data.title;
 const jsonLd = {
 	'@context': 'https://schema.org',
 	'@type': 'BlogPosting',
 	headline: entry.data.title,
-	description: entry.data.description || entry.data.title,
+	description,
 	keywords: entry.data.tags,
 	author: { '@type': 'Person', name: profileConfig.name, url: Astro.site },
 	datePublished: formatDateToYYYYMMDD(entry.data.pubDate),
@@ -39,8 +41,8 @@ const jsonLd = {
 };
 ---
 
-<MainGridLayout title={entry.data.title} description={entry.data.description} setOGTypeArticle={true} headings={headings}>
-	<script is:inline slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)}></script>
+<MainGridLayout title={entry.data.title} description={description} setOGTypeArticle={true} headings={headings}>
+	<script is:inline slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd).replaceAll('<', '\\u003c')}></script>
 	<article class="flex w-full rounded-[var(--radius-large)] overflow-hidden relative mb-4">
 		<div id="post-container" class="card-base z-10 px-6 md:px-9 pt-6 pb-4 relative w-full">
 			<div class="mx-auto max-w-[44rem]">
@@ -71,6 +73,13 @@ const jsonLd = {
 					{!entry.data.image && <div class="border-[var(--line-divider)] border-dashed border-b-[1px] mb-5"></div>}
 				</div>
 
+				{siteConfig.toc.enable && headings.length > 0 && (
+					<details class="mb-5 rounded-xl border border-[var(--line-divider)] min-[1856px]:hidden">
+						<summary class="cursor-pointer px-4 py-3 font-bold text-90">文章目录</summary>
+						<TOC headings={headings} inline class="px-2 pb-2" />
+					</details>
+				)}
+
 				{entry.data.image && <ImageWrapper id="post-cover" src={entry.data.image} basePath={path.join('content/blog/', getDir(entry.id))} class="mb-8 rounded-xl banner-container onload-animation" />}
 
 				<Markdown class="mb-6 markdown-content onload-animation">
@@ -82,18 +91,16 @@ const jsonLd = {
 		</div>
 	</article>
 
-	<div class="flex flex-col md:flex-row justify-between mb-4 gap-4 overflow-hidden w-full">
-		<a href={entry.data.nextUrl || '#'} class:list={["w-full font-bold overflow-hidden active:scale-95", {"pointer-events-none": !entry.data.nextUrl}]}>
-			{entry.data.nextUrl && <div class="btn-card rounded-2xl w-full h-[3.75rem] max-w-full px-4 flex items-center !justify-start gap-4">
+	{(entry.data.nextUrl || entry.data.prevUrl) && <div class="grid md:grid-cols-2 mb-4 gap-4 overflow-hidden w-full">
+		{entry.data.nextUrl &&
+			<a href={entry.data.nextUrl} class="btn-card rounded-2xl h-[3.75rem] min-w-0 px-4 !justify-start gap-4 font-bold active:scale-95">
 				<Icon name="material-symbols:chevron-left-rounded" class="text-[2rem] text-[var(--primary)]" />
 				<div class="overflow-hidden whitespace-nowrap text-ellipsis max-w-[calc(100%_-_3rem)] text-black/75 dark:text-white/75">{entry.data.nextTitle}</div>
-			</div>}
-		</a>
-		<a href={entry.data.prevUrl || '#'} class:list={["w-full font-bold overflow-hidden active:scale-95", {"pointer-events-none": !entry.data.prevUrl}]}>
-			{entry.data.prevUrl && <div class="btn-card rounded-2xl w-full h-[3.75rem] max-w-full px-4 flex items-center !justify-end gap-4">
+			</a>}
+		{entry.data.prevUrl &&
+			<a href={entry.data.prevUrl} class="btn-card rounded-2xl h-[3.75rem] min-w-0 px-4 !justify-end gap-4 font-bold active:scale-95 md:col-start-2">
 				<div class="overflow-hidden whitespace-nowrap text-ellipsis max-w-[calc(100%_-_3rem)] text-black/75 dark:text-white/75">{entry.data.prevTitle}</div>
 				<Icon name="material-symbols:chevron-right-rounded" class="text-[2rem] text-[var(--primary)]" />
-			</div>}
-		</a>
-	</div>
+			</a>}
+	</div>}
 </MainGridLayout>
