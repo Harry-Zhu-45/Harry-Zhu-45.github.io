@@ -3,6 +3,7 @@
 ## Verification
 
 - Code, layout, or config changes: run `npm run check` and `npm run build` (which also builds the Pagefind index).
+
 - Route, post URL, or Astro path config changes: verify all 56 legacy URLs in `urls-baseline.txt` survive after `npm run build`:
 
   ```bash
@@ -11,6 +12,7 @@
   ```
 
   Empty output means all legacy URLs are preserved.
+
 - Pre-commit hooks (`prek run --all-files`) reject merge-conflict markers and added files over 10 MiB.
 
 ## Content (`src/content/blog/**/*.md`)
