@@ -16,14 +16,6 @@ body {
     padding-right: env(safe-area-inset-right);
 }
 
-/* standalone 模式下取不到浏览器地址栏的高度，100vh 会把内容顶出屏幕底部。
-   用 dvh（动态视口高度）让 header 跟着实际可视高度走；
-   不支持的浏览器忽略这一行，继续用 main.css 里的 vh。 */
-@media (display-mode: standalone) {
-    header {
-        height: 40dvh;
-    }
-}
 
 /*
  * 更新提示条。
@@ -95,4 +87,13 @@ html.pwa-offline body::after {
     color: #FFFFFF;
     font-size: 0.85rem;
     text-align: center;
+}
+
+@media (max-width: 800px) {
+    html.pwa-offline body::after {
+        bottom: calc(60px + env(safe-area-inset-bottom));
+        padding: .35rem;
+        pointer-events: none;
+    }
+    html.pwa-offline main { padding-bottom: calc(8rem + env(safe-area-inset-bottom)); }
 }

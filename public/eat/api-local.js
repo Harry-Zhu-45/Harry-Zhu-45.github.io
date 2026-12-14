@@ -230,6 +230,11 @@
         }
 
         return {
+            saveDish: database.saveDish,
+            deleteDish: database.deleteDish,
+            renameShop: database.renameShop,
+            listSnapshots: database.listSnapshots,
+            restoreSnapshot: database.restoreSnapshot,
             initialize: initialize,
             getState: getState,
             addChoice: addChoice,

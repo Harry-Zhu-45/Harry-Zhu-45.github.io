@@ -39,7 +39,7 @@
 
     // 本地存储结构版本。它和 SQLite 的 user_version、JSON 导出的 schemaVersion
     // 是三件独立的事，不要合并成同一个数字。
-    var STORAGE_SCHEMA_VERSION = 1;
+    var STORAGE_SCHEMA_VERSION = 2;
     var DEFAULT_NAME = "what-should-we-eat";
 
     var STORE_CHOICES = "choices";
@@ -97,6 +97,19 @@
                 var snapshots = db.createObjectStore(STORE_SNAPSHOTS, { keyPath: "id", autoIncrement: true });
                 snapshots.createIndex("createdAt", "createdAt");
             }
+        },
+        2: function(db, tx) {
+            // 旧页面不能再用 v1 写回。新建库没有需要迁移的行。
+            if (!db.objectStoreNames.contains(STORE_HISTORY)) return;
+            const shops = tx.objectStore(STORE_CHOICES);
+            const history = tx.objectStore(STORE_HISTORY);
+            const choices = shops.getAll();
+            const rows = history.getAll();
+            rows.onsuccess = function() {
+                const state = AppStore.normalizeState({ choices: choices.result, history: rows.result });
+                state.choices.forEach(shop => shops.put(toStoredChoice(shop)));
+                state.history.forEach(row => history.put(toStoredHistory(row)));
+            };
         }
     };
 
@@ -351,7 +364,7 @@
                     var state = toState(rows[0], rows[1], rows[2]);
                     var change;
                     try {
-                        change = mutator(state) || {};
+                        change = mutator(state, rows[3]) || {};
                     } catch (error) {
                         // 业务规则拒绝。此刻一个字节都还没写，明确中止事务，
                         // 顺手把 done 的 rejection 接掉，避免"未处理的拒绝"。
@@ -440,6 +453,23 @@
                     return AppStore.toApiState(state);
                 });
             },
+
+            restoreSnapshot: function(id) {
+                return readWrite(function(state, snapshots) {
+                    const saved = snapshots.find(item => item.id === id);
+                    if (!saved) throw new AppStore.NotFoundError("快照不存在");
+                    const snapshot = AppStore.buildSnapshot(state);
+                    const restored = AppStore.normalizeState(saved);
+                    restored.meta.initialized = true;
+                    restored.meta.revision = state.meta.revision + 1;
+                    Object.assign(state, restored);
+                    return { snapshot, result: AppStore.toApiState(state) };
+                });
+            },
+
+            renameShop: (id, name) => readWrite(state => ({ result: AppStore.renameShop(state, id, name) })),
+            saveDish: (shop, id, data) => readWrite(state => ({ result: AppStore.saveDish(state, shop, id, data) })),
+            deleteDish: (shop, id) => readWrite(state => ({ result: AppStore.deleteDish(state, shop, id) })),
 
             addChoice: function(choiceName) {
                 return readWrite(function(state) {
@@ -567,6 +597,7 @@
     function toStoredChoice(choice) {
         return {
             id: choice.id,
+            dishes: choice.dishes,
             name: choice.name,
             // 唯一索引的键在写入时算好存进记录：读回时不再依赖字典版本，
             // 而且索引本身就能拦住并发添加的同名候选项。
@@ -584,6 +615,7 @@
     function fromStoredChoice(record) {
         return {
             id: record.id,
+            dishes: record.dishes || [],
             name: record.name,
             position: record.position,
             aliases: record.aliases || [],
@@ -594,6 +626,7 @@
     function toStoredHistory(record) {
         return {
             id: record.id,
+            shopId: record.shopId,
             food: record.food,
             selectedAt: record.selectedAt,
             seq: record.seq
@@ -603,6 +636,7 @@
     function fromStoredHistory(record) {
         return {
             id: record.id,
+            shopId: record.shopId,
             food: record.food,
             selectedAt: record.selectedAt,
             seq: record.seq

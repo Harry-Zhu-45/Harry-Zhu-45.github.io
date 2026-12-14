@@ -31,7 +31,7 @@
     // 与 database.py 顶部的常量一一对应。改任何一个都要两边一起改，
     // tests/test_validation.js 会拿 database.py 的当前值比对。
     var APP_ID = "what-should-we-eat";
-    var SCHEMA_VERSION = 2;
+    var SCHEMA_VERSION = 3;
     var MAX_FOOD_LENGTH = 40;
     var MAX_IMPORT_ITEMS = 100000;
     var MAX_CHOICE_META_ITEMS = 20;
@@ -519,7 +519,7 @@
      */
     function cleanMetaValues(rawValues, key) {
         var values = [];
-        var seen = {};
+        var seen = Object.create(null);
         var invalid = 0;
         var duplicate = 0;
         if (rawValues === undefined || rawValues === null) {
@@ -565,6 +565,71 @@
      * _prepare_import 的移植：把一份备份清洗成可写入的数据 + 预览摘要。
      * 摘要里的 choiceCount 等六个字段就是 index.js 的导入预览读的那几个。
      */
+    function normalizeDish(item) {
+        if (!isPlainObject(item) || !["good", "bad"].includes(item.rating)) {
+            throw new ValidationError("请选择好吃或不好吃");
+        }
+        if (typeof item.comment !== "string" || codePoints(item.comment).length > 200) {
+            throw new ValidationError("评价须为 200 字以内的文字");
+        }
+        return { name: normalizeFood(item.name), rating: item.rating, comment: item.comment };
+    }
+
+    // v3 按完整备份校验，不能沿用旧版跳过无效行的策略。
+    function prepareV3(payload) {
+        function check(ok, field) {
+            if (!ok) throw new ValidationError("备份中" + field + "无效或重复");
+        }
+        function validId(id) {
+            return Number.isSafeInteger(id) && id > 0 && id < Number.MAX_SAFE_INTEGER;
+        }
+        check(Array.isArray(payload.shops) && Array.isArray(payload.history), "店铺或历史");
+        check(typeof payload.exportedAt === "string", "导出时间");
+        parseTimestamp(payload.exportedAt);
+        check(payload.shops.length <= MAX_IMPORT_ITEMS && payload.history.length <= MAX_IMPORT_ITEMS, "记录数");
+        const ids = new Set();
+        const positions = new Set();
+        let dishCount = 0;
+        let commentCount = 0;
+        const choices = payload.shops.map(shop => {
+            check(isPlainObject(shop) && validId(shop.id) && !ids.has(shop.id), "店铺 ID");
+            ids.add(shop.id);
+            check(Number.isSafeInteger(shop.position) && shop.position >= 0 &&
+                shop.position < Number.MAX_SAFE_INTEGER && !positions.has(shop.position), "店铺顺序");
+            positions.add(shop.position);
+            for (const field of ["aliases", "tags", "dishes"]) {
+                check(Array.isArray(shop[field]), field);
+            }
+            check([...shop.aliases, ...shop.tags].every(value => typeof value === "string"), "别名或标签");
+            const dishIds = new Set();
+            const names = new Set();
+            const dishes = shop.dishes.map(item => {
+                const dish = normalizeDish(item);
+                const key = foldedKey(dish.name);
+                check(validId(item.id) && !dishIds.has(item.id) && !names.has(key), "菜品");
+                dishIds.add(item.id);
+                names.add(key);
+                dishCount++;
+                if (dish.comment) commentCount++;
+                return { id: item.id, ...dish };
+            });
+            return { ...shop, dishes };
+        });
+        for (const row of payload.history) {
+            check(isPlainObject(row) && typeof row.id === "string" && row.id.trim() &&
+                typeof row.selectedAt === "string" && (row.shopId === null || ids.has(row.shopId)), "历史记录或店铺关联");
+        }
+        const result = prepareRows(choices, payload.history);
+        check(!result.summary.invalidCount && !result.summary.duplicateCount, "店铺、别名、标签或历史");
+        result.data.choices.forEach((entry, i) => {
+            const { id, position, dishes } = choices[i];
+            Object.assign(entry, { id, position, dishes });
+        });
+        result.data.history.forEach((row, i) => { row.shopId = payload.history[i].shopId; });
+        Object.assign(result.summary, { dishCount, commentCount });
+        return result;
+    }
+
     function prepareImport(payload) {
         if (!isPlainObject(payload)) {
             throw new ValidationError("备份文件必须是 JSON 对象");
@@ -572,12 +637,15 @@
         if (payload.app !== APP_ID) {
             throw new ValidationError("不是本应用的备份文件");
         }
-        if (payload.schemaVersion !== SCHEMA_VERSION) {
+        if (payload.schemaVersion === SCHEMA_VERSION) return prepareV3(payload);
+        if (payload.schemaVersion !== 2) {
             throw new ValidationError("不支持的备份版本");
         }
 
-        var rawChoices = payload.choices;
-        var rawHistory = payload.history;
+        return prepareRows(payload.choices, payload.history);
+    }
+
+    function prepareRows(rawChoices, rawHistory) {
         if (!Array.isArray(rawChoices) || !Array.isArray(rawHistory)) {
             throw new ValidationError("备份必须包含 choices 和 history 数组");
         }
@@ -586,7 +654,7 @@
         }
 
         var validChoices = [];
-        var choiceKeys = {};
+        var choiceKeys = Object.create(null);
         var invalidCount = 0;
         var duplicateCount = 0;
         rawChoices.forEach(function(item) {
@@ -615,7 +683,7 @@
         });
 
         var validHistory = [];
-        var historyIds = {};
+        var historyIds = Object.create(null);
         rawHistory.forEach(function(item) {
             var record;
             try {
@@ -699,15 +767,16 @@
         return result;
     }
 
-    // 导出载荷：字段和顺序都对着 database.py 的 export_payload，
-    // 只写 name/aliases/tags 与 id/food/selectedAt，不写后端算出来的字段。
     function buildExportPayload(choices, history, exportedAt) {
         return {
             app: APP_ID,
             schemaVersion: SCHEMA_VERSION,
             exportedAt: exportedAt || utcNow(),
-            choices: choices.map(function(choice) {
+            shops: choices.map(function(choice) {
                 return {
+                    id: choice.id,
+                    position: choice.position,
+                    dishes: choice.dishes.map(dish => ({ ...dish })),
                     name: choice.name,
                     aliases: choice.aliases.map(function(item) {
                         return typeof item === "string" ? item : item.alias;
@@ -720,6 +789,7 @@
             history: history.map(function(record) {
                 return {
                     id: record.id,
+                    shopId: record.shopId,
                     food: record.food,
                     selectedAt: record.selectedAt
                 };
@@ -742,6 +812,7 @@
         ValidationError: ValidationError,
         ConflictError: ConflictError,
         NotFoundError: NotFoundError,
+        normalizeDish: normalizeDish,
         normalizeFood: normalizeFood,
         foldedKey: foldedKey,
         parseTimestamp: parseTimestamp,

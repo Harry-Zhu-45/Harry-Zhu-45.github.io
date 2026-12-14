@@ -429,8 +429,8 @@ test("prepareImport 的摘要在重复导入时统计正确", function() {
             { name: "x".repeat(41) }
         ],
         history: [
-            { id: "h1", food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" },
-            { id: "h1", food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" },
+            { id: "h1", shopId: 1, food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" },
+            { id: "h1", shopId: 1, food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" },
             { id: "h2", food: "快餐", selectedAt: "坏时间" }
         ]
     });
@@ -452,9 +452,9 @@ test("prepareImport 的摘要在重复导入时统计正确", function() {
 test("summarizeAgainstExisting 只把内容不同的同 id 算作冲突", function() {
     const summary = { choiceCount: 2, historyCount: 2, aliasCount: 0, tagCount: 0, invalidCount: 0, duplicateCount: 0 };
     const cleaned = {
-        choices: [{ name: "快餐", aliases: [], tags: [] }, { name: "新食物", aliases: [], tags: [] }],
+        choices: [{ id: 1, position: 0, dishes: [], name: "快餐", aliases: [], tags: [] }, { name: "新食物", aliases: [], tags: [] }],
         history: [
-            { id: "h1", food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" },
+            { id: "h1", shopId: 1, food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" },
             { id: "h2", food: "改过了", selectedAt: "2026-10-05T18:08:24.123Z" }
         ]
     };
@@ -476,16 +476,16 @@ test("summarizeAgainstExisting 只把内容不同的同 id 算作冲突", functi
 
 test("buildExportPayload 只写后端无关的字段", function() {
     const payload = AppValidation.buildExportPayload(
-        [{ name: "快餐", aliases: [{ id: 1, alias: "KFC" }], tags: [{ id: 2, tag: "油腻" }] }],
-        [{ id: "h1", food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z", editable: true, deletable: true }],
+        [{ id: 1, position: 0, dishes: [], name: "快餐", aliases: [{ id: 1, alias: "KFC" }], tags: [{ id: 2, tag: "油腻" }] }],
+        [{ id: "h1", shopId: 1, food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z", editable: true, deletable: true }],
         "2026-10-05T00:00:00.000Z"
     );
     assert.strictEqual(payload.app, "what-should-we-eat");
-    assert.strictEqual(payload.schemaVersion, 2);
-    assert.deepStrictEqual(payload.choices, [{ name: "快餐", aliases: ["KFC"], tags: ["油腻"] }]);
+    assert.strictEqual(payload.schemaVersion, 3);
+    assert.deepStrictEqual(payload.shops, [{ id: 1, position: 0, dishes: [], name: "快餐", aliases: ["KFC"], tags: ["油腻"] }]);
     // editable/deletable 是后端算出来的，写进备份会让两边口径分叉。
     assert.deepStrictEqual(payload.history, [
-        { id: "h1", food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" }
+        { id: "h1", shopId: 1, food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" }
     ]);
     // 导出的东西必须能被自己导入（版本、app 字段一致）。
     const roundTrip = AppValidation.prepareImport(payload);

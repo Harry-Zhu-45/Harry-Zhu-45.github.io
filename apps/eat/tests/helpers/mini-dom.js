@@ -224,14 +224,15 @@ function createDom() {
     });
 
     // 导航按钮和视图：index.js 用它们做 showView()。给两组就够它跑通。
-    const navButtons = ["home-view", "choices-view", "history-view"].map((view) => {
+    const navButtons = ["home-view", "choices-view", "history-view", "settings-view"].map((view) => {
         const button = new FakeElement("button");
         button.classList.add("nav-button");
         button.dataset.view = view;
         return button;
     });
-    const appViews = ["home-view", "choices-view", "history-view"].map((id) => {
+    const appViews = ["home-view", "choices-view", "history-view", "settings-view"].map((id) => {
         const view = new FakeElement("section");
+        elements.set(id, view);
         view.id = id;
         view.classList.add("app-view");
         return view;

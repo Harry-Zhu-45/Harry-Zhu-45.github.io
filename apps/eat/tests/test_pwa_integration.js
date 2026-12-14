@@ -197,9 +197,9 @@ async function checkModuleWiring() {
         );
     }
 
-    // AppApi 的方法集合必须和桌面版 api.js 完全一致：index.js 只认这一层，
-    // 少一个方法是运行到那一步才炸，多一个没人用也没意义。
+    // 校验页面依赖的本地 API。
     const expected = [
+        "saveDish", "deleteDish", "renameShop", "listSnapshots", "restoreSnapshot",
         "initialize", "getState", "addChoice", "deleteChoice",
         "addChoiceAlias", "deleteChoiceAlias", "addChoiceTag", "deleteChoiceTag",
         "addHistory", "updateHistory", "deleteHistory", "clearHistory",
@@ -244,6 +244,43 @@ async function checkPwaTextOverride() {
 // --------------------------------------------------------------------------
 // 3. 首次启动渲染
 // --------------------------------------------------------------------------
+
+async function checkShopDetails() {
+    const page = createPage();
+    await page.load(readScriptOrder().order);
+    await page.settle(20);
+    const { sandbox, dom } = page;
+    const api = sandbox.AppApi;
+    const { choice } = await api.addChoice("测试早点铺");
+    await api.saveDish(choice.id, null, {name: "鲜虾小馄饨", rating: "good", comment: "少放葱"});
+    await api.saveDish(choice.id, null, {name: "水饺", rating: "bad", comment: "太咸"});
+    await sandbox.refreshState();
+
+    sandbox.location.hash = "#shops";
+    sandbox.renderRoute();
+    const list = dom.element("display-food-choice");
+    assert.match(list.text(), /测试早点铺好吃 1.*不好吃 1/);
+    assert.doesNotMatch(list.text(), /少放葱|太咸/);
+    assert.equal(dom.element("detail").hidden, true);
+    dom.element("food-search-input").value = "鲜虾小馄饨";
+    sandbox.renderFoodSearchResults();
+    assert.match(dom.element("food-search-results").text(), /测试早点铺.*鲜虾小馄饨/);
+
+    sandbox.location.hash = "#shops/" + choice.id;
+    sandbox.renderRoute();
+    assert.equal(dom.element("detail").hidden, false);
+    assert.match(dom.element("dishes").text(), /好吃鲜虾小馄饨少放葱.*不好吃水饺太咸/);
+    assert.equal((await api.getState()).history.length, 0);
+    sandbox.selectFoodChoice(choice.name);
+    assert.match(dom.element("recommendations").textContent, /鲜虾小馄饨/);
+    assert.doesNotMatch(dom.element("recommendations").textContent, /水饺/);
+    await sandbox.confirmFoodChoice();
+    await api.renameShop(choice.id, "新店名");
+    await api.addHistory("新店名");
+    await sandbox.refreshState();
+    assert.equal(sandbox.buildRanking()[0].count, 2);
+    assert.equal(sandbox.buildRanking()[0].food, "新店名");
+}
 
 async function checkFirstRunRenders() {
     const { order } = readScriptOrder();
@@ -400,11 +437,11 @@ async function checkExportImportRoundTrip() {
     const text = await exported.blob.text();
     const payload = JSON.parse(text);
     assert.strictEqual(payload.app, "what-should-we-eat");
-    assert.strictEqual(payload.schemaVersion, 2);
-    const sushi = payload.choices.find(function(entry) { return entry.name === "测试寿司"; });
-    assert.deepStrictEqual(plain(sushi), { name: "测试寿司", aliases: ["sushi"], tags: ["日料"] });
+    assert.strictEqual(payload.schemaVersion, 3);
+    const sushi = payload.shops.find(function(entry) { return entry.name === "测试寿司"; });
+    assert.deepStrictEqual(plain(sushi), { id: sushi.id, position: DEFAULT_COUNT, dishes: [], name: "测试寿司", aliases: ["sushi"], tags: ["日料"] });
     assert.deepStrictEqual(
-        Object.keys(payload.history[0]).sort(), ["food", "id", "selectedAt"],
+        Object.keys(payload.history[0]).sort(), ["food", "id", "selectedAt", "shopId"],
         "导出历史只能有 id/food/selectedAt：editable/deletable 是后端算出来的"
     );
 
@@ -676,6 +713,7 @@ async function main() {
     await test("1. 按 index.html 的顺序装载后，各层全局对象接线正确、AppApi 契约完整", checkModuleWiring);
     await test("2. pwa-text.js 覆盖生效：失败文案不含桌面版说法", checkPwaTextOverride);
     await test("3. 首次启动播种并渲染默认候选项", checkFirstRunRenders);
+    await test("店铺列表、详情、搜索、推荐与改名统计", checkShopDetails);
     await test("4. 完整业务流（增删改查）走真实 AppApi + IndexedDB", checkBusinessFlow);
     await test("5. 业务错误消息原样透出，不被包装成通用错误", checkErrorMessagesSurface);
     await test("6. 导出 / 预览 / 合并导入闭环，且重复导入幂等", checkExportImportRoundTrip);

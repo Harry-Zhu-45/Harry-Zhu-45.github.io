@@ -32,6 +32,7 @@ EXPECTED_OUTPUT_FILES = {
     "index.html",
     "main.css",
     "index.js",
+    "views.js",
     "search.js",
     "pwa.css",
     "casefold.js",
@@ -89,6 +90,7 @@ PLACEHOLDER_JPG = b"\xff\xd8\xff\xe0" + b"fixture-image"
 FIXTURE_TEXT_SOURCES = {
     "main.css": PLACEHOLDER_CSS,
     "index.js": PLACEHOLDER_JS,
+    "views.js": PLACEHOLDER_JS,
     "search.js": PLACEHOLDER_JS,
     "pwa/pwa.css": PLACEHOLDER_CSS,
     "pwa/casefold.js": PLACEHOLDER_JS,

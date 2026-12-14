@@ -82,7 +82,7 @@ test("initializeIfNeeded 只在第一次播种默认候选项", function() {
     assert.deepStrictEqual(state.choices.map(function(choice) { return choice.position; }),
         AppValidation.DEFAULT_CHOICES.map(function(_, index) { return index; }));
 
-    assert.deepStrictEqual(AppStore.buildExport(state).choices, AppValidation.DEFAULT_CHOICE_DATA);
+    assert.deepStrictEqual(AppStore.buildExport(state).shops.map(({name, aliases, tags}) => ({name, aliases, tags})), AppValidation.DEFAULT_CHOICE_DATA);
     assert.deepStrictEqual(state.history, []);
 
     const second = AppStore.initializeIfNeeded(state);
@@ -573,15 +573,15 @@ test("buildExport 输出能被自己导入", function() {
 
     const payload = AppStore.buildExport(state);
     assert.strictEqual(payload.app, "what-should-we-eat");
-    assert.strictEqual(payload.schemaVersion, 2);
-    const kfc = payload.choices.find(function(entry) { return entry.name === "肯德基"; });
-    assert.deepStrictEqual(kfc, { name: "肯德基", aliases: ["KFC"], tags: ["快餐"] });
+    assert.strictEqual(payload.schemaVersion, 3);
+    const kfc = payload.shops.find(function(entry) { return entry.name === "肯德基"; });
+    assert.deepStrictEqual(kfc, { id: choice.id, position: state.choices.length - 1, dishes: [], name: "肯德基", aliases: ["KFC"], tags: ["快餐"] });
     assert.strictEqual(payload.history[0].food, "肯德基");
     // 后端算出来的字段不能进备份，否则两边口径会分叉。
-    assert.deepStrictEqual(Object.keys(payload.history[0]).sort(), ["food", "id", "selectedAt"]);
+    assert.deepStrictEqual(Object.keys(payload.history[0]).sort(), ["food", "id", "selectedAt", "shopId"]);
 
     const roundTrip = AppValidation.prepareImport(payload);
-    assert.strictEqual(roundTrip.summary.choiceCount, payload.choices.length);
+    assert.strictEqual(roundTrip.summary.choiceCount, payload.shops.length);
     assert.strictEqual(roundTrip.summary.historyCount, payload.history.length);
     assert.strictEqual(roundTrip.summary.invalidCount, 0);
 });
@@ -595,13 +595,13 @@ test("toApiState 的形状和 /api/state 一致", function() {
 
     assert.deepStrictEqual(Object.keys(apiState).sort(), ["choices", "history"]);
     const kfc = apiState.choices[apiState.choices.length - 1];
-    assert.deepStrictEqual(Object.keys(kfc).sort(), ["aliases", "id", "name", "tags"]);
+    assert.deepStrictEqual(Object.keys(kfc).sort(), ["aliases", "dishes", "id", "name", "tags"]);
     // aliases 是 {id, alias} 对象数组：index.js 的 metaValue() 读的是 item.alias。
     assert.deepStrictEqual(kfc.aliases, [{ id: 1, alias: "KFC" }]);
     // 历史带 editable/deletable：前端不自己判断日期。
     assert.deepStrictEqual(
         Object.keys(apiState.history[0]).sort(),
-        ["deletable", "editable", "food", "id", "selectedAt"]
+        ["deletable", "editable", "food", "id", "selectedAt", "shopId"]
     );
 });
 

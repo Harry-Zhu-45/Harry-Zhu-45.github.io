@@ -25,9 +25,9 @@
         // 或配额用尽，所以这里指向重试按钮而不是让人去启动 server.py。
         unavailable: "本地数据没有加载成功，请点「重试」再试一次。",
         reconnected: "数据已重新加载",
-        clearHistoryConfirm: "将永久删除手机上的全部历史记录，且无法撤销。建议先导出备份。确定继续吗？",
+        clearHistoryConfirm: "将清空全部用餐历史，店铺和菜品会保留。清空前会保存本地快照，确定继续吗？",
         clearedWithSnapshot: function(snapshotAt) {
-            return "历史记录已清空，清空前的数据已在手机上留了一份副本（" + snapshotAt + "）";
+            return "历史记录已清空，清空前的数据已保存为本地快照（" + snapshotAt + "）";
         },
         // 桌面版这里说的是目录权限；手机上没有目录可查，失败只可能是
         // 存储被禁用或写不进去。

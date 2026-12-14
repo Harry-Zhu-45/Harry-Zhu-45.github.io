@@ -57,6 +57,7 @@ COPY_WHITELIST: tuple[tuple[str, str], ...] = (
     ("index.html", "index.html"),
     ("main.css", "main.css"),
     ("index.js", "index.js"),
+    ("views.js", "views.js"),
     ("search.js", "search.js"),
     # PWA 运行时：样式、casefold 去重键、校验、IndexedDB 存储与数据层、入口引导。
     ("pwa/pwa.css", "pwa.css"),
@@ -100,6 +101,7 @@ SCRIPT_BLOCK_NEW = (
     '        <script src="database.js"></script>\n'
     '        <script src="pwa-text.js"></script>\n'
     '        <script src="api-local.js"></script>\n'
+    '        <script src="views.js"></script>\n'
     '        <script src="index.js"></script>\n'
     '        <script src="bootstrap.js"></script>\n'
 )
@@ -116,7 +118,7 @@ STORAGE_NOTE_OLD = (
     '可导出 JSON 文件进行备份或迁移。</p>'
 )
 STORAGE_NOTE_NEW = (
-    '                    <p class="view-note">数据保存在这台手机浏览器里，'
+    '                    <p class="view-note">数据保存在当前浏览器里，'
     '可导出 JSON 文件进行备份或迁移。</p>'
 )
 

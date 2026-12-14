@@ -10,9 +10,9 @@
  * 重排"这类问题必须能用 node 直接断言（tests/test_store.js，合成数据）。
  *
  * state 的形状（database.js 原样存取，不额外包装）：
- *   choices: [{id, name, position, aliases: [{id, alias}], tags: [{id, tag}]}]
- *   history: [{id, food, selectedAt, seq}]        seq 用来替代 SQLite 的 rowid
- *   meta:    {nextChoiceId, nextAliasId, nextTagId, nextSeq, initialized, revision}
+ *   choices: [{id, name, position, dishes: [{id, name, rating, comment}], aliases: [{id, alias}], tags: [{id, tag}]}]
+ *   history: [{id, shopId, food, selectedAt, seq}]        seq 用来替代 SQLite 的 rowid
+ *   meta:    {nextChoiceId, nextDishId, nextAliasId, nextTagId, nextSeq, initialized, revision}
  *
  * 调用约定：函数直接修改传入的 state（在 IndexedDB 事务里读出来的那份），
  * 并把结果返回给调用方。不做写时复制是因为写入方本来就持有事务内的最新数据，
@@ -33,9 +33,9 @@
         throw new Error("store.js 依赖 validation.js，请确认它在前面加载");
     }
 
-    // 内部快照的结构版本。和 SQLite 结构版本（2）、JSON 导出格式版本（2）
+    // 内部快照的结构版本。和 SQLite 结构版本（2）、JSON 导出格式版本（3）
     // 都是独立的事，不要合并。
-    var SNAPSHOT_SCHEMA_VERSION = 1;
+    var SNAPSHOT_SCHEMA_VERSION = 2;
 
     var META_KINDS = {
         aliases: { field: "alias", label: "别名", idField: "nextAliasId", store: "choices" },
@@ -45,6 +45,7 @@
     function createMeta() {
         return {
             nextChoiceId: 1,
+            nextDishId: 1,
             nextAliasId: 1,
             nextTagId: 1,
             nextSeq: 1,
@@ -81,6 +82,7 @@
                 id: Number(item.id),
                 name: String(item.name === undefined ? "" : item.name),
                 position: Number(item.position),
+                dishes: (item.dishes || []).map(dish => ({ ...dish })),
                 aliases: normalizeMetaList(item.aliases, "alias"),
                 tags: normalizeMetaList(item.tags, "tag")
             };
@@ -94,12 +96,14 @@
         });
         state.choices.sort(compareChoices);
 
+        const shops = shopIndex(state);
         (Array.isArray(raw.history) ? raw.history : []).forEach(function(item) {
             if (!item || typeof item !== "object" || item.id === undefined || item.id === null) {
                 return;
             }
             var seq = Number(item.seq);
             state.history.push({
+                shopId: item.shopId === undefined ? linkedId(shops, item.food) : item.shopId,
                 id: String(item.id),
                 food: String(item.food === undefined ? "" : item.food),
                 selectedAt: String(item.selectedAt === undefined ? "" : item.selectedAt),
@@ -110,6 +114,7 @@
 
         // 计数器可能落后于实际数据（比如库是从别处复制来的）：取两者的较大值，
         // 否则新记录会撞上已经存在的 id。
+        meta.nextDishId = Math.max(meta.nextDishId, maxOfMeta(state.choices, "dishes") + 1);
         meta.nextChoiceId = Math.max(meta.nextChoiceId, maxOf(state.choices, "id") + 1);
         meta.nextAliasId = Math.max(meta.nextAliasId, maxOfMeta(state.choices, "aliases") + 1);
         meta.nextTagId = Math.max(meta.nextTagId, maxOfMeta(state.choices, "tags") + 1);
@@ -119,7 +124,7 @@
 
     function normalizeMetaList(raw, field) {
         var items = [];
-        var seen = {};
+        var seen = Object.create(null);
         (Array.isArray(raw) ? raw : []).forEach(function(item) {
             var value = typeof item === "string" ? item : (item && item[field]);
             var id = typeof item === "object" && item ? Number(item.id) : NaN;
@@ -248,7 +253,58 @@
         }, -1) + 1;
     }
 
+    function shopIndex(state) {
+        return new Map(state.choices.map(shop => [AppValidation.foldedKey(shop.name), shop]));
+    }
+
+    function linkedId(index, name) {
+        const shop = index.get(AppValidation.foldedKey(name || ""));
+        return shop ? shop.id : null;
+    }
+
+    function renameShop(state, id, rawName) {
+        const shop = requireChoice(state, id);
+        const name = AppValidation.normalizeFood(rawName);
+        const existing = linkedId(shopIndex(state), name);
+        if (existing && existing !== shop.id) throw new AppValidation.ConflictError("店名已存在");
+        shop.name = name;
+        touch(state);
+    }
+
+    function saveDish(state, shopId, id, data) {
+        const shop = requireChoice(state, shopId);
+        const dish = AppValidation.normalizeDish(data);
+        const key = AppValidation.foldedKey(dish.name);
+        if (shop.dishes.some(d => d.id !== id && AppValidation.foldedKey(d.name) === key)) {
+            throw new AppValidation.ConflictError("这家店已有同名菜品");
+        }
+        if (id == null) {
+            shop.dishes.push({ id: state.meta.nextDishId++, ...dish });
+        } else {
+            const existing = shop.dishes.find(d => d.id === id);
+            if (!existing) throw new AppValidation.NotFoundError("菜品不存在");
+            Object.assign(existing, dish);
+        }
+        touch(state);
+    }
+
+    function deleteDish(state, shopId, id) {
+        const shop = requireChoice(state, shopId);
+        const index = shop.dishes.findIndex(d => d.id === id);
+        if (index < 0) throw new AppValidation.NotFoundError("菜品不存在");
+        shop.dishes.splice(index, 1);
+        touch(state);
+    }
+
+    // 限制最终数据总量，避免多次合并产生无法重新导入的备份。
+    function checkCapacity(count) {
+        if (count > AppValidation.MAX_IMPORT_ITEMS) {
+            throw new AppValidation.ValidationError("店铺或历史数量超出备份上限");
+        }
+    }
+
     function addChoice(state, rawName) {
+        checkCapacity(state.choices.length + 1);
         var name = AppValidation.normalizeFood(rawName);
         var key = AppValidation.foldedKey(name);
         var duplicated = state.choices.some(function(choice) {
@@ -261,6 +317,7 @@
             id: state.meta.nextChoiceId,
             name: name,
             position: nextPosition(state),
+            dishes: [],
             aliases: [],
             tags: []
         };
@@ -274,6 +331,7 @@
         var choice = requireChoice(state, choiceId);
         // 别名和标签随候选项一起删除（SQLite 侧靠 ON DELETE CASCADE）；
         // 历史记录不受影响：吃过什么是发生过的事，不该因为改候选列表而消失。
+        state.history.forEach(row => { if (row.shopId === choice.id) row.shopId = null; });
         state.choices = state.choices.filter(function(item) {
             return item !== choice;
         });
@@ -353,9 +411,12 @@
     }
 
     function addHistory(state, rawFood) {
+        checkCapacity(state.history.length + 1);
+        const food = AppValidation.normalizeFood(rawFood);
         var record = {
             id: AppValidation.createHistoryId(),
-            food: AppValidation.normalizeFood(rawFood),
+            shopId: linkedId(shopIndex(state), food),
+            food,
             selectedAt: AppValidation.utcNow(),
             seq: state.meta.nextSeq
         };
@@ -389,6 +450,7 @@
                 "选择时间必须在最近 " + AppValidation.HISTORY_EDIT_WINDOW_DAYS + " 天以内（含今天）"
             );
         }
+        if (record.food !== food) record.shopId = linkedId(shopIndex(state), food);
         record.food = food;
         record.selectedAt = selectedAt;
         touch(state);
@@ -418,6 +480,7 @@
     }
 
     function clearAllChoices(state) {
+        state.history.forEach(row => { row.shopId = null; });
         state.choices = [];
         touch(state);
         return { cleared: true };
@@ -440,6 +503,7 @@
     function publicHistory(record) {
         return {
             id: record.id,
+            shopId: record.shopId,
             food: record.food,
             selectedAt: record.selectedAt,
             editable: AppValidation.isEditableTimestamp(record.selectedAt),
@@ -450,6 +514,7 @@
     function publicChoice(choice) {
         return {
             id: choice.id,
+            dishes: choice.dishes.map(dish => ({ ...dish })),
             name: choice.name,
             aliases: choice.aliases.map(function(item) {
                 return { id: item.id, alias: item.alias };
@@ -470,11 +535,11 @@
     // 现有候选项的去重键集合、现有历史 id -> [食物, 时间]，给预览算
     // existingChoiceCount / historyIdConflictCount 用。
     function existingIndex(state) {
-        var choices = {};
+        var choices = Object.create(null);
         state.choices.forEach(function(choice) {
             choices[AppValidation.foldedKey(choice.name)] = true;
         });
-        var history = {};
+        var history = Object.create(null);
         state.history.forEach(function(record) {
             history[record.id] = [record.food, record.selectedAt];
         });
@@ -484,6 +549,8 @@
     function previewImport(state, payload) {
         var cleaned = AppValidation.prepareImport(payload);
         var index = existingIndex(state);
+        const preview = importChoices(normalizeState(state), cleaned.data.choices);
+        cleaned.summary.dishConflicts = preview.dishConflicts;
         return {
             data: cleaned.data,
             summary: AppValidation.summarizeAgainstExisting(
@@ -499,11 +566,15 @@
      * 实际并不存在的新 id 上。上限也要在同一个事务里判：只截断单份备份不够，
      * 同一份备份反复 merge、或多份备份依次 merge 都会把并集越堆越大。
      */
-    function importChoices(state, entries) {
-        var existing = {};
+    function importChoices(state, entries, replace) {
+        const ids = new Map();
+        let dishConflicts = 0;
+        let insertedDishes = 0;
+        var existing = Object.create(null);
         state.choices.forEach(function(choice) {
             existing[AppValidation.foldedKey(choice.name)] = choice;
         });
+        let position = nextPosition(state);
         var insertedChoices = 0;
         var insertedAliases = 0;
         var insertedTags = 0;
@@ -514,16 +585,28 @@
             var choice = existing[key];
             if (!choice) {
                 choice = {
-                    id: state.meta.nextChoiceId,
+                    id: replace && entry.id ? entry.id : state.meta.nextChoiceId++,
                     name: entry.name,
-                    position: nextPosition(state),
+                    position: replace && entry.id ? entry.position : position++,
+                    dishes: [],
                     aliases: [],
                     tags: []
                 };
-                state.meta.nextChoiceId += 1;
+
                 state.choices.push(choice);
                 existing[key] = choice;
                 insertedChoices += 1;
+            }
+            ids.set(entry.id, choice.id);
+            const dishes = new Map(choice.dishes.map(d => [AppValidation.foldedKey(d.name), d]));
+            for (const dish of entry.dishes || []) {
+                const local = dishes.get(AppValidation.foldedKey(dish.name));
+                if (local) {
+                    if (local.rating !== dish.rating || local.comment !== dish.comment) dishConflicts++;
+                    continue;
+                }
+                choice.dishes.push({ ...dish, id: replace ? dish.id : state.meta.nextDishId++ });
+                insertedDishes++;
             }
             ["aliases", "tags"].forEach(function(kind) {
                 var config = META_KINDS[kind];
@@ -551,6 +634,7 @@
         });
 
         return {
+            ids, dishConflicts, insertedDishes,
             insertedChoices: insertedChoices,
             insertedAliases: insertedAliases,
             insertedTags: insertedTags,
@@ -582,32 +666,27 @@
         if (mode === "replace") {
             state.choices = [];
             state.history = [];
-            inserted = importChoices(state, cleaned.data.choices);
-            cleaned.data.history.forEach(function(record) {
-                state.history.push({
-                    id: record.id,
-                    food: record.food,
-                    selectedAt: record.selectedAt,
-                    seq: state.meta.nextSeq
-                });
-                state.meta.nextSeq += 1;
-            });
-        } else {
-            inserted = importChoices(state, cleaned.data.choices);
-            cleaned.data.history.forEach(function(record) {
-                if (findHistory(state, record.id)) {
-                    skippedConflictCount += 1;
-                    return;
-                }
-                state.history.push({
-                    id: record.id,
-                    food: record.food,
-                    selectedAt: record.selectedAt,
-                    seq: state.meta.nextSeq
-                });
-                state.meta.nextSeq += 1;
-            });
         }
+        inserted = importChoices(state, cleaned.data.choices, mode === "replace");
+        const shops = shopIndex(state);
+        const known = new Set(state.history.map(row => row.id));
+        // 相同时间按 seq 倒序展示，倒序分配才能保持备份顺序。
+        const records = cleaned.data.history;
+        if (payload.schemaVersion === AppValidation.SCHEMA_VERSION) records.reverse();
+        for (const record of records) {
+            if (known.has(record.id)) {
+                skippedConflictCount++;
+                continue;
+            }
+            const shopId = record.shopId === undefined ? linkedId(shops, record.food)
+                : inserted.ids.get(record.shopId) || null;
+            state.history.push({ ...record, shopId, seq: state.meta.nextSeq++ });
+        }
+        state.meta.nextDishId = Math.max(state.meta.nextDishId, maxOfMeta(state.choices, "dishes") + 1);
+        checkCapacity(state.choices.length);
+        checkCapacity(state.history.length);
+        summary.dishConflicts = inserted.dishConflicts;
+        summary.insertedDishes = inserted.insertedDishes;
 
         // 计数器只前进不后退：覆盖导入之后如果沿用旧的最大值，下一次新增候选项
         // 会撞上刚导入进来的 id。
@@ -674,6 +753,7 @@
         compareHistory: compareHistory,
         findChoice: findChoice,
         findHistory: findHistory,
+        renameShop, saveDish, deleteDish,
         addChoice: addChoice,
         deleteChoice: deleteChoice,
         addChoiceMeta: addChoiceMeta,

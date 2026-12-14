@@ -73,6 +73,7 @@ var PRECACHE = [
     "./database.js",
     "./api-local.js",
     "./pwa-text.js",
+    "./views.js",
     "./index.js",
     "./bootstrap.js",
     "./manifest.webmanifest",

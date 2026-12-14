@@ -830,22 +830,22 @@ async function main() {
         const exported = await db.buildExport();
         assert.deepStrictEqual(
             Object.keys(exported).sort(),
-            ["app", "choices", "exportedAt", "history", "schemaVersion"],
+            ["app", "exportedAt", "history", "schemaVersion", "shops"],
             "导出载荷的顶层字段就是这五个，多写少写都会让别的客户端认不出来"
         );
         assert.strictEqual(exported.app, APP_ID, "app 必须是本应用的标识，导入时靠它认文件");
         assert.strictEqual(
             exported.schemaVersion,
-            SCHEMA_VERSION,
-            "schemaVersion 必须是 2（和 database.py 的 SCHEMA_VERSION 对齐）"
+            3,
+            "导出新版备份"
         );
         assert.strictEqual(typeof exported.exportedAt, "string", "exportedAt 是时间戳字符串");
 
-        const exportedChoice = exported.choices.filter((item) => item.name === "Carbonara")[0];
+        const exportedChoice = exported.shops.filter((item) => item.name === "Carbonara")[0];
         assert.deepStrictEqual(
             Object.keys(exportedChoice).sort(),
-            ["aliases", "name", "tags"],
-            "候选项只导出 name/aliases/tags：多余字段会让备份越滚越大"
+            ["aliases", "dishes", "id", "name", "position", "tags"],
+            "店铺包含顺序、ID 与菜品"
         );
         assert.deepStrictEqual(
             exportedChoice.aliases,
@@ -856,8 +856,8 @@ async function main() {
 
         assert.deepStrictEqual(
             Object.keys(exported.history[0]).sort(),
-            ["food", "id", "selectedAt"],
-            "历史只导出 id/food/selectedAt"
+            ["food", "id", "selectedAt", "shopId"],
+            "历史包含店铺关联"
         );
         assert.strictEqual(
             Object.prototype.hasOwnProperty.call(exported.history[0], "editable"),
@@ -872,15 +872,15 @@ async function main() {
         );
         assert.strictEqual(
             Object.prototype.hasOwnProperty.call(exportedChoice, "id"),
-            false,
-            "候选项 id 不进备份（导入时按名字合并），导出它反而会让人以为 id 会被保留"
+            true,
+            "保留店铺 ID 以便恢复关联"
         );
 
         // 自己导出的东西自己必须能导入。
         const roundTrip = await db.applyImport(exported, "merge");
         assert.strictEqual(
             roundTrip.summary.choiceCount,
-            exported.choices.length,
+            exported.shops.length,
             "自己导出的备份必须能被自己完整读回来"
         );
     });
@@ -897,7 +897,7 @@ async function main() {
         db.close();
         assert.strictEqual(
             fake.inspect("persist").version,
-            1,
+            2,
             "关掉页面不该改库的版本"
         );
 
@@ -985,14 +985,7 @@ async function main() {
             connection.createObjectStore("choices", { keyPath: "id" });
         });
 
-        // database.js 自己永远按 STORAGE_SCHEMA_VERSION 打开，所以在当前代码下
-        // 走不到 blocked（版本没变过，不需要升级）。这里把 open 的版本抬高 1，
-        // 模拟"页面要求的结构版本比另一个标签页握着的更高"——这正是 blocked
-        // 分支存在的原因，也是将来 STORAGE_SCHEMA_VERSION +1 时会真实发生的场景。
-        const blockedFactory = {
-            open: (name, version) => fake.open(name, version + 1)
-        };
-        const db = AppDatabase.create({ indexedDB: blockedFactory, name: "two-tabs" });
+        const db = AppDatabase.create({ indexedDB: fake, name: "two-tabs" });
         const failure = await rejects(
             db.connect(),
             "有旧连接挡着时 open 必须失败，而不是无限等下去（用户会看到页面一直转圈）"
@@ -1026,10 +1019,10 @@ async function main() {
         const app = AppDatabase.create({ indexedDB: fake2, name: "handoff" });
         await app.initialize();
         assert.strictEqual(fake2.inspect("handoff").openConnectionCount, 1, "应用自己拿着一个连接");
-        const upgraded = await openRaw(fake2, "handoff", 2);
+        const upgraded = await openRaw(fake2, "handoff", 3);
         assert.strictEqual(
             upgraded.version,
-            2,
+            3,
             "另一个标签页要升级时，本页的连接必须自己关掉（versionchange 处理），"
                 + "否则对方会一直卡在 blocked"
         );

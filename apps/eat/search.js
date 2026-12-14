@@ -43,6 +43,7 @@
     var FIELD_WEIGHTS = {
         name: { tier: 3000, exact: 1000, substring: 500, compact: 400, primary: 100, alternate: 60 },
         alias: { tier: 2000, exact: 800, substring: 450, compact: 380, primary: 90, alternate: 55 },
+        dish: { tier: 1500, exact: 750, substring: 430, compact: 370, primary: 85, alternate: 52 },
         tag: { tier: 1000, exact: 700, substring: 420, compact: 360, primary: 80, alternate: 50 }
     };
 
@@ -117,6 +118,9 @@
             if (text) {
                 fields.push({ kind: "tag", text: text });
             }
+        });
+        metaList(choice.dishes).forEach(function(dish) {
+            fields.push({ kind: "dish", text: normalizeSearchText(dish.name) });
         });
         return fields;
     }

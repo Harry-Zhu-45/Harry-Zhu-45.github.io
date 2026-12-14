@@ -32,6 +32,7 @@ const EXPECTED = [
 	'index.html',
 	'main.css',
 	'index.js',
+	'views.js',
 	'search.js',
 	'pwa.css',
 	'casefold.js',

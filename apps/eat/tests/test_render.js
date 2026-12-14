@@ -5,14 +5,14 @@
  *
  * 用极简 DOM 桩把 index.js 真正执行一遍，断言：
  * - 启动渲染不抛异常（抓「函数名写错 / 字段名拼错 / 取到 null」这类只有打开页面才会炸的问题）
- * - 候选项默认折叠：卡片上只有名字、只读的别名/标签预览和一个「编辑」按钮，没有输入框
+ * - 店铺默认折叠：卡片上只有名字、只读的别名/标签预览和一个「编辑」按钮，没有输入框
  * - 「编辑」原地展开/收起两个输入框，可同时展开多张，加别名后不会自己收起来
  * - 列表内筛选按名字/别名/标签生效，筛选词和展开状态都扛得住整表重渲染
  * - 没提交的输入内容（草稿）不会因为筛选或在别处提交而被抹掉；提交成功清掉、失败留着
- * - 展开态和草稿按 `id|名字` 索引，整表被换掉时不会带到新候选项上
+ * - 展开态和草稿按 `id|名字` 索引，整表被换掉时不会带到新店铺上
  * - focusMeta 是"一次性焦点请求"，刷新失败后不会在下一次重渲染时抢走光标
  * - 折叠态不写悬空的 aria-controls；收起时把焦点交回「编辑」按钮；live region 不空写
- * - 新加的候选项自动展开编辑器；筛选词不匹配时把筛选清掉，免得加完就"消失"
+ * - 新加的店铺自动展开编辑器；筛选词不匹配时把筛选清掉，免得加完就"消失"
  * - 搜索框输入 KFC / 快餐 / 多关键词时结果和提示正确
  * - 历史记录编辑器能同时改食物和时间，且时间按本机时区换算
  * - 首页和可选项页的静态结构（欢迎语位置、筛选框在列表上方）
@@ -314,7 +314,7 @@ function createHarness(options) {
     };
     const sandbox = {
         document,
-        window: { confirm: () => true },
+        window: { confirm: () => true, addEventListener() {}, location: {hash:""} },
         AppSearch,
         AppApi: {
             initialize: async () => snapshot(),
@@ -388,7 +388,11 @@ function createHarness(options) {
 
     const source = fs.readFileSync(path.join(__dirname, "..", "index.js"), "utf8");
     vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "views.js"), "utf8"), sandbox);
     vm.runInContext(source, sandbox, { filename: "index.js" });
+    // 独立测试编辑器组件：同时挂载多个实例以检查草稿和焦点隔离。
+    sandbox.renderShopRow = sandbox.renderShopEditor;
+    sandbox.openShop = () => {};
 
     return {
         elements,
@@ -618,7 +622,7 @@ async function checkRankingChart() {
     // 食物1 出现 12 次（最高），食物12 出现 1 次；总计 78 次。
     assert.strictEqual(ranking.children.length, 10, "默认应该只显示前 10 条");
     assert.strictEqual(harness.element("ranking-note").textContent,
-        "共 12 种食物，显示前 10 种（按确认次数排序）。");
+        "共 12 家店铺，显示前 10 家（按确认次数排序）。");
     assert.deepStrictEqual(rankingBars(harness).slice(0, 2), ["100%", "92%"]);
     assert.ok(ranking.text().includes("12 次 · 15%"), "第一名占比不对：" + ranking.text());
     assert.ok(ranking.text().includes("11 次 · 14%"), "第二名占比不对：" + ranking.text());
@@ -626,7 +630,7 @@ async function checkRankingChart() {
 
     harness.rankingFilters[1].click(); // 前 20
     assert.strictEqual(ranking.children.length, 12);
-    assert.strictEqual(harness.element("ranking-note").textContent, "共 12 种食物，已全部列出。");
+    assert.strictEqual(harness.element("ranking-note").textContent, "共 12 家店铺，已全部列出。");
 
     harness.rankingFilters[2].click(); // 全部
     assert.strictEqual(ranking.children.length, 12);
@@ -928,7 +932,7 @@ async function checkHistoryNoteIsNotRewrittenUnnecessarily() {
     assert.ok(value.startsWith("全部："));
 }
 
-// 候选项列表默认折叠：卡片上只有名字、只读的别名/标签预览和一个「编辑」按钮。
+// 店铺列表默认折叠：卡片上只有名字、只读的别名/标签预览和一个「编辑」按钮。
 // 这条同时守住"整页都是空输入框"的老问题：折叠态一个 input 都不该有。
 async function checkChoicesAreCollapsedByDefault() {
     const harness = createHarness();
@@ -967,14 +971,14 @@ async function checkChoicesAreCollapsedByDefault() {
         );
     });
 
-    // 没有别名和标签的候选项不该渲染空的预览行。
+    // 没有别名和标签的店铺不该渲染空的预览行。
     const plainRow = display.children[2];
     assert.ok(plainRow.text().includes("米饭"));
     assert.strictEqual(previewChips(plainRow).length, 0);
 
     assert.strictEqual(
         harness.element("choice-filter-note").textContent,
-        "共 4 个候选项。点「编辑」可以加别名或标签。"
+        "共 4 家店铺。"
     );
 }
 
@@ -1033,29 +1037,29 @@ async function checkChoiceFilter() {
     filter.dispatch("input");
     assert.strictEqual(display.children.length, 1, "按别名筛选应该只剩肯德基");
     assert.ok(display.children[0].text().includes("肯德基"));
-    assert.strictEqual(note.textContent, "筛选出 1 / 4 个候选项。");
+    assert.strictEqual(note.textContent, "筛选出 1 / 4 家店铺。");
 
     filter.value = "快餐";
     filter.dispatch("input");
     assert.strictEqual(display.children.length, 2, "标签命中两家：肯德基和麦当劳");
-    assert.strictEqual(note.textContent, "筛选出 2 / 4 个候选项。");
+    assert.strictEqual(note.textContent, "筛选出 2 / 4 家店铺。");
 
     // 多关键词 AND 落空会回退到 OR，这时匹配结果按得分排序
     // （重庆小面精确命中标签拿 3100 分，排在两家「快餐」前面）。
-    // 管理列表不能跟着重排：必须保持候选项目前的顺序。
+    // 管理列表不能跟着重排：必须保持店铺目前的顺序。
     filter.value = "面 快餐";
     filter.dispatch("input");
     assert.strictEqual(display.children.length, 3);
     assert.deepStrictEqual(
         display.children.map((row) => row.text().includes("重庆小面") ? "重庆小面" : "两家快餐"),
         ["两家快餐", "两家快餐", "重庆小面"],
-        "筛选结果要保持候选项目前的顺序，不能按匹配分重排"
+        "筛选结果要保持店铺目前的顺序，不能按匹配分重排"
     );
     assert.ok(display.children[0].text().includes("肯德基"), "第一个该是肯德基");
     assert.ok(display.children[1].text().includes("麦当劳"), "第二个该是麦当劳");
     assert.strictEqual(
         note.textContent,
-        "筛选出 3 / 4 个候选项。没有候选项同时包含全部关键词，下面是部分匹配。",
+        "筛选出 3 / 4 家店铺。没有店铺同时包含全部关键词，下面是部分匹配。",
         "回退到 OR 时要说明这是部分匹配"
     );
 
@@ -1067,7 +1071,7 @@ async function checkChoiceFilter() {
     filter.value = "";
     filter.dispatch("input");
     assert.strictEqual(display.children.length, CHOICES.length);
-    assert.strictEqual(note.textContent, "共 4 个候选项。点「编辑」可以加别名或标签。");
+    assert.strictEqual(note.textContent, "共 4 家店铺。");
 }
 
 // 加别名会让整张列表重渲染，筛选词和已经展开的编辑器都必须活下来。
@@ -1095,7 +1099,7 @@ async function checkFilterAndEditorSurviveRerender() {
     assert.ok(refreshed.text().includes("KFC-两家都有"), "新别名没渲染出来");
 }
 
-// 新候选项排在列表最后：加完自动展开它的编辑器，不然长列表里根本找不到。
+// 新店铺排在列表最后：加完自动展开它的编辑器，不然长列表里根本找不到。
 async function checkNewChoiceOpensItsEditor() {
     const harness = createHarness();
     await harness.settle();
@@ -1106,8 +1110,8 @@ async function checkNewChoiceOpensItsEditor() {
     const display = harness.element("display-food-choice");
     assert.strictEqual(display.children.length, CHOICES.length + 1);
     const last = display.children[display.children.length - 1];
-    assert.ok(last.text().includes("老乡鸡"), "新候选项要出现在列表里");
-    assert.ok(last.classList.contains("choice-expanded"), "新候选项的编辑器应该自动展开");
+    assert.ok(last.text().includes("老乡鸡"), "新店铺要出现在列表里");
+    assert.ok(last.classList.contains("choice-expanded"), "新店铺的编辑器应该自动展开");
     assert.deepStrictEqual(
         metaInputs(last).map((input) => input.dataset.metaKind).sort(),
         ["aliases", "tags"]
@@ -1116,16 +1120,16 @@ async function checkNewChoiceOpensItsEditor() {
     assert.strictEqual(
         last.scrolledIntoView,
         true,
-        "新候选项在列表最后，要滚到可见处，否则用户看不到加成功了"
+        "新店铺在列表最后，要滚到可见处，否则用户看不到加成功了"
     );
     assert.strictEqual(
         metaInput(last, "aliases").focused,
         false,
-        "自动展开不能抢焦点：用户可能还要接着加下一个候选项"
+        "自动展开不能抢焦点：用户可能还要接着加下一个店铺"
     );
 }
 
-// 筛选词正好不匹配新候选项时，加完它会"消失"——这时要把筛选清掉让用户看得见。
+// 筛选词正好不匹配新店铺时，加完它会"消失"——这时要把筛选清掉让用户看得见。
 async function checkNewChoiceClearsNonMatchingFilter() {
     const harness = createHarness();
     await harness.settle();
@@ -1138,7 +1142,7 @@ async function checkNewChoiceClearsNonMatchingFilter() {
     harness.element("add-food-choice-btn").click();
     await harness.settle(5);
 
-    assert.strictEqual(filter.value, "", "新候选项不匹配筛选词时应该把筛选清掉");
+    assert.strictEqual(filter.value, "", "新店铺不匹配筛选词时应该把筛选清掉");
     const display = harness.element("display-food-choice");
     assert.strictEqual(display.children.length, CHOICES.length + 1);
     assert.ok(display.text().includes("老乡鸡"), "加完必须看得见");
@@ -1152,8 +1156,8 @@ function checkChoicesMarkup() {
     const list = html.indexOf('id="display-food-choice"');
     assert.ok(filter !== -1, "筛选输入框（#choice-filter-input）不见了");
     assert.ok(note !== -1, "筛选状态说明（#choice-filter-note）不见了");
-    assert.ok(list !== -1, "候选项列表（#display-food-choice）不见了");
-    assert.ok(filter < list, "筛选框必须在候选项列表上方");
+    assert.ok(list !== -1, "店铺列表（#display-food-choice）不见了");
+    assert.ok(filter < list, "筛选框必须在店铺列表上方");
     assert.ok(filter < note && note < list, "状态说明要夹在筛选框和列表之间");
     assert.ok(
         html.includes('for="choice-filter-input"'),
@@ -1259,7 +1263,7 @@ async function checkChoiceStateDoesNotOutliveTheList() {
     input.value = "旧列表的草稿";
     input.dispatch("input");
 
-    // 模拟重新加载：同一批 id 被换成了完全不同的候选项
+    // 模拟重新加载：同一批 id 被换成了完全不同的店铺
     harness.sandbox.AppApi.initialize = async () => ({
         choices: [{ id: 9, name: "完全不同的新菜", aliases: [], tags: [] }],
         history: []
@@ -1272,7 +1276,7 @@ async function checkChoiceStateDoesNotOutliveTheList() {
     assert.ok(list.children[0].text().includes("完全不同的新菜"));
     assert.ok(
         !list.children[0].classList.contains("choice-expanded"),
-        "用户从没打开过的新候选项不该自己展开"
+        "用户从没打开过的新店铺不该自己展开"
     );
     assert.strictEqual(
         metaInputs(list.children[0]).length,
@@ -1280,7 +1284,7 @@ async function checkChoiceStateDoesNotOutliveTheList() {
         "旧列表的展开态不该带到新列表上"
     );
 
-    // 展开态和草稿的剪枝：让同一个候选项（id 和名字都没变）先离开列表，
+    // 展开态和草稿的剪枝：让同一个店铺（id 和名字都没变）先离开列表，
     // 再原样装回来。不剪枝的话，它会带着上次的展开状态和草稿回来。
     harness.sandbox.AppApi.initialize = async () => ({
         choices: [CHOICES[1]],
@@ -1295,18 +1299,18 @@ async function checkChoiceStateDoesNotOutliveTheList() {
     await harness.settle(6);
 
     const back = harness.element("display-food-choice").children[0];
-    assert.ok(back.text().includes("肯德基"), "候选项应该被装回来");
+    assert.ok(back.text().includes("肯德基"), "店铺应该被装回来");
     assert.strictEqual(
         metaInputs(back).length,
         0,
-        "候选项离开过列表，它的展开态就该被剪掉"
+        "店铺离开过列表，它的展开态就该被剪掉"
     );
     // 再展开时不能看到上一份数据的草稿
     const reopened = openEditor(harness, 0);
     assert.strictEqual(
         metaInput(reopened, "aliases").value,
         "",
-        "候选项离开过列表，它的草稿就该被剪掉"
+        "店铺离开过列表，它的草稿就该被剪掉"
     );
 }
 
@@ -1393,11 +1397,11 @@ async function checkCollapseKeepsFocusInTheCard() {
     );
 }
 
-// 加载失败时列表被换成「无法连接本地服务」，上面那句"共 N 个候选项"必须一起清掉。
+// 加载失败时列表被换成「无法连接本地服务」，上面那句"共 N 家店铺"必须一起清掉。
 async function checkFilterNoteIsClearedOnLoadFailure() {
     const harness = createHarness();
     await harness.settle();
-    assert.ok(harness.element("choice-filter-note").textContent.includes("共 4 个候选项"));
+    assert.ok(harness.element("choice-filter-note").textContent.includes("共 4 家店铺"));
 
     harness.sandbox.AppApi.initialize = async () => {
         throw new Error("连不上");
@@ -1543,7 +1547,7 @@ async function main() {
     assert.strictEqual(
         display.children.length,
         CHOICES.length,
-        "候选项列表没有全部渲染出来"
+        "店铺列表没有全部渲染出来"
     );
     assert.strictEqual(
         harness.element("app-status").textContent,
@@ -1559,7 +1563,7 @@ async function main() {
         assert.deepStrictEqual(
             kinds,
             ["aliases", "tags"],
-            "第 " + index + " 个候选项展开后要有别名和标签两个输入框，实际："
+            "第 " + index + " 家店铺展开后要有别名和标签两个输入框，实际："
                 + JSON.stringify(kinds)
         );
         editChoiceButton(expandedRow).click();
@@ -1581,7 +1585,7 @@ async function main() {
     assert.strictEqual(
         editChoiceButton(kfcRow).dataset.id,
         CHOICES[0].id,
-        "「编辑」按钮要带上对应的候选项 id"
+        "「编辑」按钮要带上对应的店铺 id"
     );
     assert.ok(kfcRow.text().includes("肯德基"), "第一行应该是肯德基，实际：" + kfcRow.text());
     assert.ok(kfcRow.text().includes("KFC"), "已有别名应该渲染成标签块：" + kfcRow.text());
@@ -1597,12 +1601,12 @@ async function main() {
 
     searchInput.value = "快餐";
     searchInput.dispatch("input");
-    assert.strictEqual(results.children.length, 2, "「快餐」应该命中两个候选项：" + results.text());
+    assert.strictEqual(results.children.length, 2, "「快餐」应该命中两个店铺：" + results.text());
 
     searchInput.value = "没有这个东西";
     searchInput.dispatch("input");
     assert.strictEqual(results.children.length, 1);
-    assert.ok(results.text().includes("没有找到匹配的候选项"), "空结果要有提示：" + results.text());
+    assert.ok(results.text().includes("没有找到匹配的店铺"), "空结果要有提示：" + results.text());
 
     searchInput.value = "kfc 面";
     searchInput.dispatch("input");
@@ -1629,8 +1633,8 @@ async function main() {
     assert.strictEqual(harness.element("unique-count").textContent, 2);
 
     console.log(
-        "ok   - 渲染冒烟测试全部通过（" + CHOICES.length + " 个候选项、"
-        + STATE.history.length + " 条历史、排行榜 12 种食物）"
+        "ok   - 渲染冒烟测试全部通过（" + CHOICES.length + " 家店铺、"
+        + STATE.history.length + " 条历史、排行榜 12 家店铺）"
     );
 }
 

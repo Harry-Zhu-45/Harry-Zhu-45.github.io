@@ -5,7 +5,7 @@
         <meta http-equiv="X-UA-Compatible" content="IE=edge">
         <title>今天吃什么？</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="description" content="从食物候选列表中随机选择，帮你决定今天吃什么。">
+        <meta name="description" content="随机选店，记录吃过的菜和喜欢的味道。">
         <link rel="stylesheet" type="text/css" media="screen" href="main.css" />
     </head>
     <body>
@@ -16,9 +16,10 @@
             <h1 class="visually-hidden">今天吃什么</h1>
         </header>
         <nav class="main-nav" aria-label="主导航">
-            <button class="nav-button active" data-view="home-view" type="button">随机选择</button>
-            <button class="nav-button" data-view="choices-view" type="button">可选项</button>
-            <button class="nav-button" data-view="history-view" type="button">历史与统计</button>
+            <button class="nav-button active" data-view="home-view" type="button">首页</button>
+            <button class="nav-button" data-view="choices-view" type="button">店铺</button>
+            <button class="nav-button" data-view="history-view" type="button">记录</button>
+            <button class="nav-button" data-view="settings-view" type="button">设置</button>
         </nav>
         <main>
             <div class="status-bar">
@@ -29,56 +30,75 @@
                 <div class="home-choice-layout">
                     <div class="random-choice-panel">
                         <div id="form-error" class="form-error" role="alert" aria-live="polite"></div>
-                        <button id="random-choice-btn" type="button">随机选择</button>
-                        <div class="food-chooser" role="status" aria-live="polite">建议吃：<span id="food-choice"></span></div>
-                        <div id="selection-actions" class="selection-actions" hidden>
-                            <span>确认将此结果加入历史记录？</span>
-                            <button id="confirm-choice-btn" type="button">确认</button>
-                            <button id="cancel-choice-btn" type="button">取消</button>
+                        <h2 id="food-choice" aria-live="polite">今天吃什么？</h2>
+                        <p id="recommendations"></p>
+                        <div class="actions">
+                            <button id="random-choice-btn" class="primary" type="button">随机选一家</button>
+                            <div id="selection-actions" hidden>
+                                <button id="confirm-choice-btn" class="primary" type="button">就吃这家</button>
+                                <button id="cancel-choice-btn" type="button">取消</button>
+                            </div>
                         </div>
+                        <button id="view-dishes" class="link" hidden>查看菜品 ›</button>
                     </div>
-                    <div class="search-choice-panel">
-                        <h2>按名字查找</h2>
-                        <label for="food-search-input">输入食物名称或关键词：</label>
-                        <input id="food-search-input" class="food-search-input" type="search" maxlength="40" placeholder="例如：面、rice">
-                        <p class="search-note">支持关键词、空格归一化和常见中英文别名；名字、别名、标签都会参与匹配，点击结果后确认加入历史记录。别名和标签在「可选项」页面维护。</p>
+                    <div class="panel">
+                        <label for="food-search-input">找店 / 找菜</label>
+                        <input id="food-search-input" type="search" maxlength="40" placeholder="搜索店铺、标签或菜品">
                         <ul id="food-search-results" class="search-results"></ul>
+                        <div id="recent-block"><h3>最近吃过</h3><ul id="recent"></ul></div>
                     </div>
                 </div>
-                <div class="intro">
-                    <hr class="hori">
-                    <p>这个小工具可以帮你更轻松地决定吃什么，尤其适合面对很多选择的时候。</p>
-                    <b>使用方法：</b>
-                    <ul>
-                        <li>前往“可选项”页面管理食物</li>
-                        <li>点击“随机选择”抽取结果，或在右侧按名称搜索</li>
-                        <li>点击搜索结果并确认后加入历史记录</li>
-                    </ul>
-                </div>
             </section>
-
             <section id="choices-view" class="app-view" hidden>
-                <h2>管理可选项</h2>
-                <div id="choice-form-error" class="form-error" role="alert"></div>
-                <label for="user-food-choice">输入食物选项：</label>
-                <div class="choice-input">
-                    <input type="text" id="user-food-choice" maxlength="40">
-                    <button id="add-food-choice-btn" type="button">添加</button>
+                <div class="shop-layout">
+                    <div class="panel shop-list">
+                        <div class="row">
+                            <h2>店铺</h2>
+                            <button id="new-shop">＋ 添加店铺</button>
+                        </div>
+                        <div id="add-shop" hidden>
+                            <div class="actions">
+                                <input id="user-food-choice" aria-label="店名" maxlength="40" placeholder="输入店名">
+                                <button id="add-food-choice-btn" class="primary" type="button">添加</button>
+                            </div>
+                            <div id="choice-form-error" role="alert"></div>
+                        </div>
+                        <label class="visually-hidden" for="choice-filter-input">筛选店铺</label>
+                        <input id="choice-filter-input" type="search" maxlength="40" placeholder="搜索店铺、标签或菜品">
+                        <div id="shop-filters" class="tabs">
+                            <button data-value="all" aria-pressed="true">全部</button>
+                            <button data-value="rated">有评价</button>
+                            <button data-value="empty">未记录</button>
+                        </div>
+                        <p id="choice-filter-note" aria-live="polite"></p>
+                        <ul id="display-food-choice" class="foodlist"></ul>
+                    </div>
+                    <div class="panel detail" id="detail" hidden>
+                        <button class="link" id="shop-back">‹ 返回</button>
+                        <ul id="shop-editor"></ul>
+                        <p id="shop-visits"></p>
+                        <button id="record-shop" class="primary">记录一次用餐</button>
+                        <div class="row">
+                            <h3>菜品记录</h3>
+                            <button id="new-dish">＋ 添加菜品</button>
+                        </div>
+                        <div id="dish-filters" class="tabs">
+                            <button data-value="all">全部</button>
+                            <button data-value="good">好吃</button>
+                            <button data-value="bad">不好吃</button>
+                        </div>
+                        <ul id="dishes"></ul>
+                    </div>
                 </div>
-                <label for="choice-filter-input">筛选候选项：</label>
-                <div class="choice-input">
-                    <input type="text" id="choice-filter-input" maxlength="40"
-                        placeholder="输入名字、别名或标签，如 KFC">
-                </div>
-                <p id="choice-filter-note" class="choice-filter-note" role="status" aria-live="polite"></p>
-                <ul id="display-food-choice" class="foodlist"></ul>
             </section>
-
-            <section id="history-view" class="app-view" hidden>
-                <div class="history-panel">
+            <section id="history-view" class="app-view panel" hidden>
+                <div id="record-tabs" class="tabs">
+                    <button data-value="list" aria-pressed="true">历史</button>
+                    <button data-value="stats">统计</button>
+                </div>
+                <div class="history-panel" id="records">
                     <div class="history-header">
                         <h2>历史记录</h2>
-                        <button id="clear-history-btn" type="button">清空记录</button>
                     </div>
                     <p class="view-note">最近五天（含今天）的记录可以编辑或删除，食物和时间都能改；更早的记录仅供查看。</p>
                     <div id="history-filters" class="history-filters" role="group" aria-label="历史记录显示范围">
@@ -92,13 +112,13 @@
                         <button id="history-more-btn" type="button">显示更多</button>
                     </div>
                 </div>
-                <div class="statistics-panel">
+                <div class="statistics-panel" id="stats" hidden>
                     <h2>统计</h2>
                     <div class="statistics-cards">
                         <div><strong id="total-count">0</strong><span>确认次数</span></div>
-                        <div><strong id="unique-count">0</strong><span>食物种类</span></div>
+                        <div><strong id="unique-count">0</strong><span>店铺数量</span></div>
                     </div>
-                    <h3>食物选择排行</h3>
+                    <h3>店铺排行</h3>
                     <div id="ranking-filters" class="ranking-filters" role="group" aria-label="排行显示范围">
                         <button class="ranking-filter active" type="button" data-limit="10" aria-pressed="true">前 10</button>
                         <button class="ranking-filter" type="button" data-limit="20" aria-pressed="false">前 20</button>
@@ -109,6 +129,10 @@
                     <h3>近 7 / 30 天趋势</h3>
                     <div id="trend-summary" class="trend-summary"></div>
                 </div>
+            </section>
+            <section id="settings-view" class="app-view panel" hidden>
+                <h2>数据概览</h2>
+                <p id="overview"></p>
                 <div class="backup-panel">
                     <h2>数据备份</h2>
                     <p class="view-note">数据保存在本机 SQLite 数据库中，可导出 JSON 文件进行备份或迁移。</p>
@@ -126,8 +150,36 @@
                         </div>
                     </div>
                 </div>
+                <h3>本地快照</h3>
+                <p>覆盖、清空历史或恢复快照前自动保存。清除浏览器数据会同时删除快照，请另存 JSON 文件。</p>
+                <ul id="snapshots"></ul>
+                <h3>应用信息</h3>
+                <button id="update-app">检查更新</button>
+                <h3>危险操作</h3>
+                <button id="clear-history-btn" class="danger" type="button">清空记录</button>
             </section>
         </main>
+        <dialog id="dish-dialog" aria-labelledby="dish-title">
+            <form id="dish-form">
+                <h2 id="dish-title">添加菜品</h2>
+                <label for="dish-name">菜品名称</label>
+                <input id="dish-name" required maxlength="40" autofocus>
+                <fieldset>
+                    <legend>评价</legend>
+                    <label class="good"><input type="radio" name="rating" value="good" required> 好吃</label>
+                    <label class="bad"><input type="radio" name="rating" value="bad"> 不好吃</label>
+                </fieldset>
+                <label for="comment">简短评价（选填）</label>
+                <textarea id="comment" rows="4" placeholder="口味、分量，或下次点单时要注意的事"></textarea>
+                <p id="counter"></p>
+                <div id="dish-error" role="alert"></div>
+                <div class="actions">
+                    <button class="danger" type="button" id="delete-dish">删除</button>
+                    <button type="button" id="cancel-dish">取消</button>
+                    <button class="primary" id="save-dish">保存</button>
+                </div>
+            </form>
+        </dialog>
         <script src="search.js"></script>
         <script src="api.js"></script>
         <script src="index.js"></script>
