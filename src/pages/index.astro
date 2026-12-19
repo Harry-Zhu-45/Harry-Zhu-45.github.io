@@ -105,53 +105,6 @@ const topTags = [...tags].sort((a, b) => b.count - a.count || a.name.localeCompa
 				</div>
 			</div>
 
-			<div class="shrink-0 self-start sm:self-center flex flex-col items-center">
-				<div id="avatar-stage" class="avatar-stage">
-					<div class="avatar-card w-28 h-28 sm:w-32 sm:h-32 md:w-36 md:h-36">
-						<a
-							href={url('/about/')}
-							aria-label="关于作者（正面）"
-							class="avatar-face avatar-front rounded-2xl overflow-hidden ring-1 ring-black/10 dark:ring-white/10 shadow-md"
-						>
-							<ImageWrapper
-								src={profileConfig.avatar || ''}
-								alt={profileConfig.name}
-								class="w-full h-full"
-							/>
-							<span class="avatar-badge text-[11px] font-medium px-2 py-0.5 rounded-full">
-								{profileConfig.name}
-							</span>
-						</a>
-
-						<a
-							href={url('/about/')}
-							aria-label="进入关于页面"
-							class="avatar-face avatar-back rounded-2xl p-3.5 flex flex-col justify-between ring-1 ring-black/10 dark:ring-white/15 shadow-md"
-						>
-							<div>
-								<div class="text-xs font-bold tracking-wider uppercase opacity-75">WHU · Physics</div>
-								<div class="text-sm font-bold text-90 mt-1">祝茗</div>
-								<p class="text-[11px] text-75 mt-1 leading-snug">
-									软凝聚态物理 · 硬粒子自由能 · HOOMD-blue
-								</p>
-							</div>
-							<div class="text-xs font-semibold text-[var(--btn-content)] flex items-center gap-1">
-								<span>关于我</span>
-								<Icon name="material-symbols:arrow-forward-rounded" class="text-sm" />
-							</div>
-						</a>
-					</div>
-				</div>
-
-				<button
-					type="button"
-					id="avatar-flip-btn"
-					aria-pressed="false"
-					class="mt-2 text-xs font-medium text-50 hover:text-[var(--primary)] transition px-2 py-0.5 rounded-md hover:bg-[var(--btn-plain-bg-hover)]"
-				>
-					↻ 翻转名片
-				</button>
-			</div>
 		</div>
 	</header>
 
@@ -485,8 +438,6 @@ const topTags = [...tags].sort((a, b) => b.count - a.count || a.name.localeCompa
 		const probe = document.getElementById('hero-primary-probe');
 		const simToggle = document.getElementById('hero-sim-toggle') as HTMLButtonElement | null;
 		const simLabel = document.getElementById('hero-sim-label');
-		const avatarStage = document.getElementById('avatar-stage');
-		const avatarFlipBtn = document.getElementById('avatar-flip-btn') as HTMLButtonElement | null;
 		const spotlightCards = Array.from(document.querySelectorAll<HTMLElement>('[data-spotlight]'));
 
 		if (!hero || !canvas) return;
@@ -511,16 +462,6 @@ const topTags = [...tags].sort((a, b) => b.count - a.count || a.name.localeCompa
 				card.removeEventListener('pointerleave', onLeave);
 			});
 		});
-
-		// Avatar flip button (touch/keyboard friendly; desktop also flips on hover)
-		if (avatarStage && avatarFlipBtn) {
-			const onFlip = () => {
-				const flipped = avatarStage.classList.toggle('is-flipped');
-				avatarFlipBtn.setAttribute('aria-pressed', flipped ? 'true' : 'false');
-			};
-			avatarFlipBtn.addEventListener('click', onFlip);
-			cleanups.push(() => avatarFlipBtn.removeEventListener('click', onFlip));
-		}
 
 		// 2D hard-disk / hexatic neighbor-bond fluid background
 		const ctx = canvas.getContext('2d');
@@ -883,83 +824,6 @@ const topTags = [...tags].sort((a, b) => b.count - a.count || a.name.localeCompa
 	.hero-sim-pill.is-paused .sim-dot {
 		opacity: 0.45;
 		box-shadow: none;
-	}
-
-	/* 3D Flip Avatar Card */
-	.avatar-stage {
-		perspective: 960px;
-	}
-
-	.avatar-card {
-		position: relative;
-		transform-style: preserve-3d;
-		transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
-	}
-
-	@media (hover: hover) {
-		.avatar-stage:hover .avatar-card {
-			transform: rotateY(180deg);
-		}
-	}
-
-	.avatar-stage.is-flipped .avatar-card,
-	.avatar-stage:focus-within .avatar-card {
-		transform: rotateY(180deg);
-	}
-
-	.avatar-face {
-		position: absolute;
-		inset: 0;
-		backface-visibility: hidden;
-		-webkit-backface-visibility: hidden;
-	}
-
-	.avatar-front {
-		pointer-events: auto;
-	}
-
-	.avatar-back {
-		transform: rotateY(180deg);
-		pointer-events: none;
-		background:
-			radial-gradient(circle at 85% 15%, color-mix(in oklab, var(--primary) 26%, transparent), transparent 65%),
-			var(--card-bg);
-	}
-
-	@media (hover: hover) {
-		.avatar-stage:hover .avatar-front {
-			pointer-events: none;
-		}
-		.avatar-stage:hover .avatar-back {
-			pointer-events: auto;
-		}
-	}
-
-	.avatar-stage.is-flipped .avatar-front,
-	.avatar-stage:focus-within .avatar-front {
-		pointer-events: none;
-	}
-
-	.avatar-stage.is-flipped .avatar-back,
-	.avatar-stage:focus-within .avatar-back {
-		pointer-events: auto;
-	}
-
-	.avatar-badge {
-		position: absolute;
-		left: 0.5rem;
-		bottom: 0.5rem;
-		background-color: color-mix(in oklab, var(--card-bg) 82%, transparent);
-		backdrop-filter: blur(8px);
-		-webkit-backdrop-filter: blur(8px);
-		color: var(--btn-content);
-		border: 1px solid color-mix(in oklab, var(--line-color) 70%, transparent);
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.avatar-card {
-			transition: none;
-		}
 	}
 
 	.section-header {

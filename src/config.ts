@@ -14,7 +14,7 @@ export const siteConfig: SiteConfig = {
 	themeColor: { hue: 250, fixed: false },
 	banner: {
 		enable: false,
-		src: '/img/head.png',
+		src: '',
 		position: 'center',
 		credit: { enable: false, text: '', url: '' },
 	},
@@ -36,7 +36,6 @@ export const navBarConfig: NavBarConfig = {
 };
 
 export const profileConfig: ProfileConfig = {
-	avatar: '/img/head.png',
 	name: 'Harry Zhu',
 	bio: '物理 · 数学 · 计算机',
 	links: [
