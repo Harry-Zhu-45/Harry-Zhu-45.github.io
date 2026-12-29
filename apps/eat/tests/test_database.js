@@ -13,7 +13,7 @@
  *   3  候选项/别名/标签/历史的增删改查往返
  *   4  重复候选项/重复别名被拒绝，且不留痕迹（abort 回滚）
  *   5  去重走 casefold（大小写、ß/ss）
- *   6  历史的编辑窗口、删除窗口、未来时间
+ *   6  旧历史可编辑/可删除、未来时间仍拒绝
  *   7  历史排序：selectedAt DESC, seq DESC
  *   8  清空历史留快照，快照里有清空前的数据
  *   9  快照上限 SNAPSHOT_LIMIT，保留最近的那几份
@@ -37,7 +37,7 @@ const AppStore = require("../pwa/store.js");
 const AppValidation = require("../pwa/validation.js");
 
 const APP_ID = "what-should-we-eat";
-const SCHEMA_VERSION = 2;
+const LEGACY_BACKUP_SCHEMA_VERSION = 2;
 const DAY = 86400000;
 
 /* ------------------------------------------------------------------ *
@@ -92,7 +92,7 @@ function isoAhead(milliseconds) {
 function backupOf(choices, history) {
     return {
         app: APP_ID,
-        schemaVersion: SCHEMA_VERSION,
+        schemaVersion: LEGACY_BACKUP_SCHEMA_VERSION,
         exportedAt: new Date().toISOString(),
         choices: choices || [],
         history: history || []
@@ -210,7 +210,7 @@ async function main() {
         );
     });
 
-    await test("3. 候选项/别名/标签/历史的增删改查往返", async () => {
+    await test("3. 候选项/别名/地点/标签/历史的增删改查往返", async () => {
         const { db } = freshDatabase("crud");
         await db.initialize();
 
@@ -223,6 +223,7 @@ async function main() {
         );
 
         const alias = await db.addChoiceMeta("aliases", choiceId, "Pasta");
+        const location = await db.addChoiceMeta("locations", choiceId, "梅园");
         const tag = await db.addChoiceMeta("tags", choiceId, "西餐");
         state = await db.getState();
         const stored = state.choices.filter((choice) => choice.id === choiceId)[0];
@@ -230,6 +231,11 @@ async function main() {
             stored.aliases.map((item) => item.alias),
             ["Pasta"],
             "别名必须能往返：搜「Pasta」找不到这道菜，等于别名白加了"
+        );
+        assert.deepStrictEqual(
+            stored.locations.map((item) => item.location),
+            ["梅园"],
+            "地点必须能往返：按「梅园」筛不到就等于没标地点"
         );
         assert.deepStrictEqual(
             stored.tags.map((item) => item.tag),
@@ -255,7 +261,7 @@ async function main() {
             "改完之后 getState 读到的必须是新值（不是只在返回值里对）"
         );
 
-        // 删别名：标签不能跟着掉。
+        // 删别名：地点和标签都不能跟着掉。
         await db.deleteChoiceMeta("aliases", choiceId, alias.alias.id);
         state = await db.getState();
         const afterAliasDelete = state.choices.filter((choice) => choice.id === choiceId)[0];
@@ -265,13 +271,39 @@ async function main() {
             ["西餐"],
             "删别名不能顺手把标签也删掉：那不是用户点的那个按钮"
         );
+        assert.deepStrictEqual(
+            afterAliasDelete.locations.map((item) => item.location),
+            ["梅园"],
+            "删别名不能顺手把地点也删掉"
+        );
         assert.strictEqual(
-            state.choices.filter((choice) => choice.id === choiceId)[0].tags[0].id,
+            afterAliasDelete.tags[0].id,
             tag.tag.id,
             "标签的 id 不能在删别名时被重排，否则前端拿旧 id 删标签会删错条目"
         );
+        assert.strictEqual(
+            afterAliasDelete.locations[0].id,
+            location.location.id,
+            "地点的 id 也不能在删别名时被重排"
+        );
 
-        // 删候选项：别名和标签跟着走，历史不动。
+        // 删地点：标签不能跟着掉。
+        await db.deleteChoiceMeta("locations", choiceId, location.location.id);
+        state = await db.getState();
+        const afterLocationDelete = state.choices.filter((choice) => choice.id === choiceId)[0];
+        assert.deepStrictEqual(afterLocationDelete.locations, [], "删地点之后地点必须消失");
+        assert.deepStrictEqual(
+            afterLocationDelete.tags.map((item) => item.tag),
+            ["西餐"],
+            "删地点不能顺手把标签也删掉"
+        );
+        assert.strictEqual(
+            afterLocationDelete.tags[0].id,
+            tag.tag.id,
+            "删地点之后标签 id 必须原样保留"
+        );
+
+        // 删候选项：别名、地点和标签跟着走，历史不动。
         await db.deleteChoice(choiceId);
         state = await db.getState();
         assert.strictEqual(
@@ -405,48 +437,31 @@ async function main() {
         );
     });
 
-    await test("6. 历史的编辑窗口、删除窗口与未来时间", async () => {
+    await test("6. 旧历史可编辑/可删除，未来时间仍拒绝", async () => {
         const { db } = freshDatabase("history-window");
         await db.initialize();
 
-        // 窗口外（10 天前）：不能编辑。删除也不行——和 database.py 的
-        // is_deletable_timestamp 一致，"可删"的只有时间戳损坏和落在未来这两类
-        // 垃圾数据，窗口外的老记录同样删不掉（否则历史可以被逐条抹掉）。
+        // 10 天前的记录（已取消 5 天编辑锁）：可编辑食物与更早时间，也可直接删除。
         const oldTime = isoAgo(10 * DAY);
         await db.applyImport(backupOf([], [historyEntry("old-1", "十天前吃的", oldTime)]), "merge");
         let state = await db.getState();
         const oldRecord = state.history[0];
-        assert.strictEqual(
-            oldRecord.editable,
-            false,
-            "10 天前的记录必须标记为不可编辑，前端才会藏起「编辑」按钮"
-        );
-        const oldEdit = await rejects(
-            db.updateHistory("old-1", "改名", isoAgo(3600000)),
-            "编辑窗口外的记录必须拒绝编辑"
-        );
-        assert.ok(
-            oldEdit instanceof AppValidation.ValidationError,
-            "窗口外编辑要抛 ValidationError（「只能编辑最近 5 天」），"
-                + "不能是数据库错误——用户看到的应该是业务规则，不是「数据库出错」"
-        );
-        assert.ok(
-            oldEdit.message.includes("只能编辑最近"),
-            "错误消息要说清楚为什么不能改，实际：" + oldEdit.message
-        );
-        await rejects(
-            db.deleteHistory("old-1"),
-            "窗口外的老记录不可删除（可删的只有时间戳损坏/落在未来这两类垃圾数据）"
-        );
+        assert.strictEqual(oldRecord.editable, true, "10 天前的记录必须标记为可编辑");
+        assert.strictEqual(oldRecord.deletable, true, "10 天前的记录必须标记为可删除");
+        const earlierTime = isoAgo(30 * DAY);
+        await db.updateHistory("old-1", "改名", earlierTime);
+        const edited = (await db.getState()).history.filter((item) => item.id === "old-1")[0];
+        assert.strictEqual(edited.food, "改名");
+        assert.strictEqual(edited.selectedAt, earlierTime);
+        await db.deleteHistory("old-1");
         assert.strictEqual(
             (await db.getState()).history.length,
-            1,
-            "被拒绝的删除不能真的把记录删掉"
+            0,
+            "旧记录必须真的删得掉"
         );
 
         // 落在未来的记录：不可编辑，但必须可删除，否则用户只能清空全部历史。
-        // 时间必须落到**明天**：编辑窗口按本机日历日算，晚上 23:00 加一小时仍是
-        // 今天、仍然可编辑，用"几小时后"造数据会让这条断言在夜里恒真。
+        // 时间必须落到**明天**：判断按本机日历日算，晚上 23:00 加一小时仍是今天。
         const tomorrow = new Date(Date.now() + DAY);
         tomorrow.setHours(12, 0, 0, 0);
         await db.applyImport(
@@ -461,6 +476,12 @@ async function main() {
             true,
             "未来时间的记录必须可删除：否则它永远卡在列表最上面，用户只能清空全部历史"
         );
+        const futureEdit = await rejects(
+            db.updateHistory("future-1", "改回去", isoAgo(3600000)),
+            "未来时间的记录仍拒绝编辑"
+        );
+        assert.ok(futureEdit instanceof AppValidation.ValidationError);
+        assert.strictEqual(futureEdit.message, "时间损坏或落在未来的历史记录只能删除，不能编辑");
         await db.deleteHistory("future-1");
         assert.strictEqual(
             (await db.getState()).history.filter((item) => item.id === "future-1").length,
@@ -468,7 +489,7 @@ async function main() {
             "可删除的记录必须真的删得掉"
         );
 
-        // 未来时间：即使在窗口内，新时间也不能晚于现在。
+        // 未来时间：新时间也不能晚于现在。
         const record = (await db.addHistory("Carbonara")).record;
         const futureTime = await rejects(
             db.updateHistory(record.id, "Carbonara", tomorrow.toISOString()),
@@ -730,7 +751,7 @@ async function main() {
             "v1 备份要提示版本不支持，实际：" + v1.message
         );
         const foreign = await rejects(
-            db.applyImport({ app: "some-other-app", schemaVersion: SCHEMA_VERSION, choices: [], history: [] }, "replace"),
+            db.applyImport({ app: "some-other-app", schemaVersion: AppValidation.SCHEMA_VERSION, choices: [], history: [] }, "replace"),
             "不是本应用的备份必须被拒绝"
         );
         assert.strictEqual(
@@ -824,6 +845,7 @@ async function main() {
         await db.initialize();
         const choice = (await db.addChoice("Carbonara")).choice;
         await db.addChoiceMeta("aliases", choice.id, "Pasta");
+        await db.addChoiceMeta("locations", choice.id, "梅园");
         await db.addChoiceMeta("tags", choice.id, "西餐");
         await db.addHistory("Carbonara");
 
@@ -836,28 +858,33 @@ async function main() {
         assert.strictEqual(exported.app, APP_ID, "app 必须是本应用的标识，导入时靠它认文件");
         assert.strictEqual(
             exported.schemaVersion,
-            3,
-            "导出新版备份"
+            5,
+            "导出新版 v5 备份"
         );
         assert.strictEqual(typeof exported.exportedAt, "string", "exportedAt 是时间戳字符串");
 
         const exportedChoice = exported.shops.filter((item) => item.name === "Carbonara")[0];
         assert.deepStrictEqual(
             Object.keys(exportedChoice).sort(),
-            ["aliases", "dishes", "id", "name", "position", "tags"],
-            "店铺包含顺序、ID 与菜品"
+            ["aliases", "archived", "brand", "dishes", "id", "kind", "locations", "name", "parentId", "position", "tags"],
+            "店铺包含 v5 全部稳定字段"
         );
         assert.deepStrictEqual(
             exportedChoice.aliases,
             ["Pasta"],
             "别名要导出成纯字符串数组"
         );
+        assert.deepStrictEqual(
+            exportedChoice.locations,
+            ["梅园"],
+            "地点要导出成纯字符串数组，和标签分开"
+        );
         assert.deepStrictEqual(exportedChoice.tags, ["西餐"], "标签要导出成纯字符串数组");
 
         assert.deepStrictEqual(
             Object.keys(exported.history[0]).sort(),
-            ["food", "id", "selectedAt", "shopId"],
-            "历史包含店铺关联"
+            ["id", "items", "note", "selectedAt", "shopId", "spotNameSnapshot"],
+            "v5 历史包含快照、多菜品与备注"
         );
         assert.strictEqual(
             Object.prototype.hasOwnProperty.call(exported.history[0], "editable"),
@@ -885,6 +912,242 @@ async function main() {
         );
     });
 
+    await test("12b. v4 备份往返保留地点、标签与历史关联", async () => {
+        const source = freshDatabase("v4-source");
+        await source.db.initialize();
+        const added = await source.db.addChoice("测试店");
+        await source.db.addChoiceMeta("aliases", added.choice.id, "测试别名");
+        await source.db.addChoiceMeta("locations", added.choice.id, "梅园");
+        await source.db.addChoiceMeta("locations", added.choice.id, "桂园");
+        await source.db.addChoiceMeta("tags", added.choice.id, "快餐");
+        const history = (await source.db.addHistory("测试店")).record;
+
+        const exported = await source.db.buildExport();
+        assert.strictEqual(exported.schemaVersion, 5);
+        const exportedShop = exported.shops.filter((item) => item.name === "测试店")[0];
+        assert.deepStrictEqual(exportedShop.locations, ["梅园", "桂园"]);
+        assert.deepStrictEqual(exportedShop.tags, ["快餐"]);
+        assert.strictEqual(exported.history[0].shopId, added.choice.id);
+
+        const target = freshDatabase("v4-target");
+        await target.db.initialize();
+        const imported = await target.db.applyImport(JSON.parse(JSON.stringify(exported)), "replace");
+        assert.ok(
+            imported.summary.insertedLocationCount > 0,
+            "导入摘要要报告新增地点数"
+        );
+        const restored = await target.db.getState();
+        const restoredShop = restored.choices.filter((item) => item.name === "测试店")[0];
+        assert.deepStrictEqual(restoredShop.aliases.map((item) => item.alias), ["测试别名"]);
+        assert.deepStrictEqual(restoredShop.locations.map((item) => item.location), ["梅园", "桂园"]);
+        assert.deepStrictEqual(restoredShop.tags.map((item) => item.tag), ["快餐"]);
+        const restoredHistory = restored.history.filter((item) => item.id === history.id)[0];
+        assert.strictEqual(restoredHistory.shopId, restoredShop.id);
+        assert.strictEqual(restoredHistory.food, "测试店");
+
+        const reexported = await target.db.buildExport();
+        assert.deepStrictEqual(reexported.shops, exported.shops, "v4 往返保留地点与标签");
+        assert.deepStrictEqual(reexported.history, exported.history, "v4 往返保留历史及关联");
+    });
+
+    await test("12c. 旧存储记录缺少 locations 时按 tags 迁移并保留历史关联", async () => {
+        const fake = createFakeIndexedDB();
+        const held = await openRaw(fake, "legacy-stored", 2, (event) => {
+            const connection = event.target.result;
+            const choices = connection.createObjectStore("choices", { keyPath: "id" });
+            choices.createIndex("nameKey", "nameKey", { unique: true });
+            connection.createObjectStore("history", { keyPath: "id" })
+                .createIndex("order", ["selectedAt", "seq"]);
+            connection.createObjectStore("metadata", { keyPath: "key" });
+            connection.createObjectStore("snapshots", { keyPath: "id", autoIncrement: true })
+                .createIndex("createdAt", "createdAt");
+        });
+        await new Promise((resolve, reject) => {
+            const transaction = held.transaction(["choices", "history", "metadata"], "readwrite");
+            transaction.objectStore("choices").put({
+                id: 1,
+                name: "旧店",
+                nameKey: AppStore.foldedKey("旧店"),
+                position: 0,
+                dishes: [],
+                aliases: [],
+                tags: [{ id: 7, tag: "梅园" }, { id: 8, tag: "外卖" }]
+            });
+            transaction.objectStore("history").put({
+                id: "h1", shopId: 1, food: "旧店",
+                selectedAt: "2026-10-05T12:00:00.000Z", seq: 1
+            });
+            transaction.objectStore("metadata").put({ key: "app-state", value: AppStore.createMeta() });
+            transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(transaction.error || new Error("写入旧库失败"));
+            transaction.onerror = () => reject(transaction.error || new Error("写入旧库出错"));
+        });
+        held.close();
+
+        const db = AppDatabase.create({ indexedDB: fake, name: "legacy-stored" });
+        const state = await db.getState();
+        const shop = state.choices[0];
+        assert.deepStrictEqual(shop.locations, [{ id: 7, location: "梅园" }]);
+        assert.deepStrictEqual(shop.tags, [{ id: 8, tag: "外卖" }]);
+        assert.strictEqual(state.history[0].shopId, 1, "历史关联必须保持不变");
+        const added = await db.addChoiceMeta("locations", 1, "桂园");
+        assert.ok(added.location.id > 7, "迁移后的地点 id 要顶高计数器，新增不能撞 id");
+        db.close();
+    });
+
+    await test("12d. addHistory 显式 shopId 与菜名不同也关联，无效显式 shopId 拒绝且不写入", async () => {
+        const { db } = freshDatabase("explicit-link-add");
+        await db.initialize();
+        const shop = (await db.getState()).choices.filter((item) => item.name === "梅园食堂")[0];
+        await db.saveDish(shop.id, null, { name: "测试拌面", rating: "good", comment: "好吃" });
+
+        const added = (await db.addHistory("测试拌面", shop.id)).record;
+        assert.strictEqual(added.food, "测试拌面");
+        assert.strictEqual(added.shopId, shop.id, "显式 shopId 必须优先于按菜名推断");
+        assert.strictEqual((await db.getState()).history[0].shopId, shop.id);
+
+        const before = JSON.stringify(await db.getState());
+        const notFound = await rejects(
+            db.addHistory("测试拌面", 9999),
+            "不存在的显式 shopId 必须拒绝"
+        );
+        assert.ok(
+            notFound instanceof AppValidation.NotFoundError,
+            "不存在的显式 shopId 要抛 NotFoundError，实际：" + notFound.name
+        );
+        const invalid = await rejects(
+            db.addHistory("测试拌面", "not-an-id"),
+            "格式非法的显式 shopId 必须拒绝"
+        );
+        assert.ok(
+            invalid instanceof AppValidation.ValidationError,
+            "格式非法的显式 shopId 要抛 ValidationError，实际：" + invalid.name
+        );
+        assert.strictEqual(
+            JSON.stringify(await db.getState()),
+            before,
+            "被拒绝的 addHistory 不能留下半条记录或改动修订号"
+        );
+    });
+
+    await test("12e. updateHistory 显式 shopId 保留或更换关联，缺省时沿用按菜名推断", async () => {
+        const { db } = freshDatabase("explicit-link-update");
+        await db.initialize();
+        const choices = (await db.getState()).choices;
+        const shopA = choices.filter((item) => item.name === "梅园食堂")[0];
+        const shopB = choices.filter((item) => item.name === "桂园食堂")[0];
+        await db.saveDish(shopA.id, null, { name: "测试拌面", rating: "good", comment: "好吃" });
+        const record = (await db.addHistory("测试拌面", shopA.id)).record;
+        const newTime = isoAgo(3600000);
+
+        const renamed = (await db.updateHistory(record.id, "炸酱面", newTime, shopA.id)).record;
+        assert.strictEqual(renamed.food, "炸酱面");
+        assert.strictEqual(renamed.shopId, shopA.id, "改菜名时显式传入原 shopId 不能丢关联");
+
+        const moved = (await db.updateHistory(record.id, "炸酱面", newTime, shopB.id)).record;
+        assert.strictEqual(moved.shopId, shopB.id, "显式传入另一个 shopId 要有意更换关联");
+
+        const before = JSON.stringify(await db.getState());
+        const invalid = await rejects(
+            db.updateHistory(record.id, "不该保存", newTime, 9999),
+            "无效显式 shopId 必须拒绝"
+        );
+        assert.ok(
+            invalid instanceof AppValidation.NotFoundError,
+            "无效显式 shopId 要抛 NotFoundError，实际：" + invalid.name
+        );
+        assert.strictEqual(
+            JSON.stringify(await db.getState()),
+            before,
+            "被拒绝的编辑不能只写一半"
+        );
+
+        const inferred = (await db.updateHistory(record.id, "桂园食堂", newTime)).record;
+        assert.strictEqual(inferred.shopId, shopB.id, "缺省 shopId 时按菜名推断到同名店铺");
+        const unmatched = (await db.updateHistory(record.id, "没有这家店", newTime)).record;
+        assert.strictEqual(unmatched.shopId, null, "缺省 shopId 且菜名对不上任何店时关联为空");
+    });
+
+    await test("12f. 导出导入往返保留与菜名不同的显式店铺关联", async () => {
+        const source = freshDatabase("explicit-link-export");
+        await source.db.initialize();
+        const shop = (await source.db.getState()).choices.filter((item) => item.name === "梅园食堂")[0];
+        await source.db.saveDish(shop.id, null, { name: "测试拌面", rating: "good", comment: "好吃" });
+        const record = (await source.db.addHistory("测试拌面", shop.id)).record;
+
+        const exported = await source.db.buildExport();
+        const exportedRow = exported.history.filter((item) => item.id === record.id)[0];
+        assert.strictEqual(exportedRow.shopId, shop.id, "导出必须保留显式关联");
+        assert.strictEqual(exportedRow.spotNameSnapshot, "梅园食堂");
+        assert.deepStrictEqual(exportedRow.items.map((item) => item.name), ["测试拌面"]);
+        const exportedShop = exported.shops.filter((item) => item.name === "梅园食堂")[0];
+        assert.deepStrictEqual(exportedShop.dishes.map((dish) => dish.name), ["测试拌面"]);
+
+        const target = freshDatabase("explicit-link-import");
+        await target.db.initialize();
+        await target.db.applyImport(JSON.parse(JSON.stringify(exported)), "replace");
+        const state = await target.db.getState();
+        const restoredShop = state.choices.filter((item) => item.name === "梅园食堂")[0];
+        const restoredRow = state.history.filter((item) => item.id === record.id)[0];
+        assert.strictEqual(restoredRow.shopId, restoredShop.id, "导入后显式关联不能丢失");
+        assert.strictEqual(restoredRow.shopId, shop.id);
+        assert.strictEqual(restoredRow.food, "测试拌面");
+        const reexported = await target.db.buildExport();
+        assert.deepStrictEqual(reexported.history, exported.history, "再次导出仍保留同样的关联");
+        assert.deepStrictEqual(reexported.shops, exported.shops, "菜品与店铺往返一致");
+    });
+
+    await test("12g. IndexedDB v2 -> v3 升级前写快照、迁移幂等且不改 initialized（验收 #3/#5）", async () => {
+        const fake = createFakeIndexedDB();
+        const held = await openRaw(fake, "v2-to-v3", 2, (event) => {
+            const connection = event.target.result;
+            const choices = connection.createObjectStore("choices", { keyPath: "id" });
+            choices.createIndex("nameKey", "nameKey", { unique: true });
+            connection.createObjectStore("history", { keyPath: "id" })
+                .createIndex("order", ["selectedAt", "seq"]);
+            connection.createObjectStore("metadata", { keyPath: "key" });
+            connection.createObjectStore("snapshots", { keyPath: "id", autoIncrement: true })
+                .createIndex("createdAt", "createdAt");
+        });
+        await new Promise((resolve, reject) => {
+            const transaction = held.transaction(["choices", "history", "metadata"], "readwrite");
+            transaction.objectStore("choices").put({
+                id: 1, name: "梅园食堂", nameKey: AppStore.foldedKey("梅园食堂"), position: 0,
+                dishes: [{ id: 1, name: "减脂餐", rating: "good", comment: "" }],
+                aliases: [], locations: [{ id: 1, location: "梅园" }], tags: []
+            });
+            transaction.objectStore("history").put({
+                id: "h1", shopId: 1, food: "减脂餐", selectedAt: "2026-10-15T09:18:15.101Z", seq: 1
+            });
+            const meta = AppStore.createMeta();
+            meta.initialized = true;
+            transaction.objectStore("metadata").put({ key: "app-state", value: meta });
+            transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(transaction.error || new Error("写入旧库失败"));
+            transaction.onerror = () => reject(transaction.error || new Error("写入旧库出错"));
+        });
+        held.close();
+
+        const db = AppDatabase.create({ indexedDB: fake, name: "v2-to-v3" });
+        const state = await db.getState();
+        const snaps = await db.listSnapshots();
+        assert.strictEqual(fake.inspect("v2-to-v3").version, 3);
+        assert.strictEqual(snaps.length, 1, "升级前应保存一份本地快照");
+        assert.strictEqual(state.choices[0].kind, "shop");
+        assert.strictEqual(state.choices[0].archived, false);
+        assert.strictEqual(state.choices[0].dishes[0].archived, false);
+        assert.strictEqual(state.history[0].spotNameSnapshot, "梅园食堂");
+        assert.deepStrictEqual(state.history[0].items, [{ dishId: 1, name: "减脂餐" }]);
+        const exported = await db.buildExport();
+        db.close();
+
+        const reopened = AppDatabase.create({ indexedDB: fake, name: "v2-to-v3" });
+        const after = await reopened.buildExport();
+        assert.deepStrictEqual({ ...after, exportedAt: exported.exportedAt }, exported, "重开后导出保持一致");
+        assert.strictEqual((await reopened.listSnapshots()).length, 1, "重复打开不应重复写快照");
+        reopened.close();
+    });
+
     await test("13. close() 之后数据还在（模拟关掉页面再打开）", async () => {
         const { fake, db } = freshDatabase("persist");
         await db.initialize();
@@ -897,7 +1160,7 @@ async function main() {
         db.close();
         assert.strictEqual(
             fake.inspect("persist").version,
-            2,
+            3,
             "关掉页面不该改库的版本"
         );
 
@@ -1003,7 +1266,7 @@ async function main() {
         await tick();
         assert.strictEqual(
             fake.inspect("two-tabs").version,
-            2,
+            3,
             "让路之后升级应该能完成"
         );
         assert.strictEqual(
@@ -1019,10 +1282,10 @@ async function main() {
         const app = AppDatabase.create({ indexedDB: fake2, name: "handoff" });
         await app.initialize();
         assert.strictEqual(fake2.inspect("handoff").openConnectionCount, 1, "应用自己拿着一个连接");
-        const upgraded = await openRaw(fake2, "handoff", 3);
+        const upgraded = await openRaw(fake2, "handoff", 4);
         assert.strictEqual(
             upgraded.version,
-            3,
+            4,
             "另一个标签页要升级时，本页的连接必须自己关掉（versionchange 处理），"
                 + "否则对方会一直卡在 blocked"
         );
@@ -1118,6 +1381,122 @@ async function main() {
             "不支持存储时 close() 也必须存在（index.js 在页面卸载时会统一调）"
         );
         unsupported.close();
+    });
+
+    await test("18. Phase 2: validateStateIntegrity 检测原始损坏不被 normalizeState 掩盖", async () => {
+        const { fake, db } = freshDatabase("phase2-raw-integrity");
+        await db.initialize();
+        const choice = (await db.addChoice("甲店")).choice;
+        await db.saveDish(choice.id, null, { name: "牛肉面", rating: "good", comment: "" });
+        const stateBefore = await db.getState();
+        const dishId = stateBefore.choices.find(c => c.id === choice.id).dishes[0].id;
+        const visit = (await db.addHistory("牛肉面", choice.id)).record;
+
+        // 删菜后外键必须被清空，导出通过 v5 校验。
+        await db.deleteDish(choice.id, dishId);
+        const afterDeleteDish = await db.getState();
+        assert.deepStrictEqual(
+            afterDeleteDish.history.find(h => h.id === visit.id).items,
+            [{ dishId: null, name: "牛肉面" }]
+        );
+        assert.deepStrictEqual(await db.validateStateIntegrity(), { valid: true, issues: [] });
+        AppValidation.prepareImport(await db.buildExport());
+
+        // 绕过 store.js 直接向 IndexedDB 写入悬空 parentId。
+        db.close();
+        await new Promise((resolve, reject) => {
+            const req = fake.open("phase2-raw-integrity", AppDatabase.STORAGE_SCHEMA_VERSION);
+            req.onsuccess = () => {
+                const rawDb = req.result;
+                const tx = rawDb.transaction([AppDatabase.STORE_CHOICES], "readwrite");
+                const store = tx.objectStore(AppDatabase.STORE_CHOICES);
+                const getReq = store.get(choice.id);
+                getReq.onsuccess = () => {
+                    const row = getReq.result;
+                    row.parentId = 99999;
+                    store.put(row);
+                };
+                tx.oncomplete = () => {
+                    rawDb.close();
+                    resolve();
+                };
+                tx.onerror = () => reject(tx.error);
+            };
+            req.onerror = () => reject(req.error);
+        });
+
+        const reopened = AppDatabase.create({ indexedDB: fake, name: "phase2-raw-integrity" });
+        const integrity = await reopened.validateStateIntegrity();
+        assert.strictEqual(integrity.valid, false, "原始损坏不能被 normalizeState 掩盖");
+        assert.ok(integrity.issues.some(issue => issue.code === "dangling_parent_id"));
+
+        // 损坏库上执行 mergeShops / splitShop 必须拒绝且不写快照。
+        const snapshotsBefore = (await reopened.listSnapshots()).length;
+        await rejects(reopened.splitShop(choice.id, { name: "新分店" }), "原始损坏时应拒绝拆店");
+        assert.strictEqual((await reopened.listSnapshots()).length, snapshotsBefore);
+        reopened.close();
+    });
+
+    await test("19. Phase 2: mergeShops 与 splitShop 单事务快照、回滚与恢复", async () => {
+        const { fake, db } = freshDatabase("phase2-merge-split");
+        await db.initialize();
+        const src = (await db.addChoice("源门店")).choice;
+        const dst = (await db.addChoice("目标门店")).choice;
+        await db.saveDish(src.id, null, { name: "招牌面", rating: "good", comment: "源店评价" });
+        await db.saveDish(dst.id, null, { name: "招牌面", rating: "bad", comment: "目标评价" });
+        const srcDishId = (await db.getState()).choices.find(c => c.id === src.id).dishes[0].id;
+        await db.addHistory("招牌面", src.id);
+        await db.updateShopMeta(src.id, { kind: "shop", brand: "测试品牌" });
+        await db.setChoiceArchived(src.id, true);
+        await db.setDishArchived(src.id, srcDishId, true);
+
+        const beforeMerge = await db.getState();
+
+        // 模拟快照写入阶段配额不足：数据与快照必须一起回滚。
+        // 写入顺序为 choices(2) + history(1) + metadata(1) + snapshot(1) -> 第 5 次 put 失败。
+        const snapCountBeforeFail = (await db.listSnapshots()).length;
+        fake.failNextPut(Object.assign(new Error("full"), { name: "QuotaExceededError" }), 5);
+        await rejects(db.mergeShops(src.id, dst.id), "快照写失败必须中止整个合并事务");
+        const afterFailedMerge = await db.getState();
+        assert.deepStrictEqual(namesOf(afterFailedMerge.choices), namesOf(beforeMerge.choices));
+        assert.strictEqual(afterFailedMerge.history.length, beforeMerge.history.length);
+        assert.strictEqual((await db.listSnapshots()).length, snapCountBeforeFail);
+
+        // 正常 mergeShops：带快照时间、冲突双方完整，且可通过快照无损恢复。
+        const merged = await db.mergeShops(src.id, dst.id);
+        assert.strictEqual(typeof merged.snapshot, "string");
+        assert.strictEqual(merged.report.dishConflicts.length, 1);
+        assert.strictEqual(merged.report.dishConflicts[0].sourceDish.comment, "源店评价");
+        assert.strictEqual(merged.report.dishConflicts[0].targetDish.comment, "目标评价");
+        assert.strictEqual((await db.getState()).choices.some(c => c.id === src.id), false);
+        assert.deepStrictEqual(await db.validateStateIntegrity(), { valid: true, issues: [] });
+
+        const mergeSnap = (await db.listSnapshots())[0];
+        await db.restoreSnapshot(mergeSnap.id);
+        const restoredAfterMerge = await db.getState();
+        const restoredSrc = restoredAfterMerge.choices.find(c => c.id === src.id);
+        assert.ok(restoredSrc, "快照恢复后源门店应回来");
+        assert.strictEqual(restoredSrc.archived, true);
+        assert.strictEqual(restoredSrc.brand, "测试品牌");
+        assert.strictEqual(restoredSrc.dishes[0].archived, true);
+
+        // splitShop 成功生成快照与结构化警告，失败不写快照。
+        const snapsBeforeBadSplit = (await db.listSnapshots()).length;
+        await rejects(db.splitShop(src.id, { name: "目标门店" }), "重名拆店必须失败");
+        assert.strictEqual((await db.listSnapshots()).length, snapsBeforeBadSplit);
+
+        const srcVisit = restoredAfterMerge.history.find(h => h.shopId === src.id);
+        const split = await db.splitShop(src.id, {
+            name: "拆分新店",
+            historyIds: [srcVisit.id]
+        });
+        assert.strictEqual(typeof split.snapshot, "string");
+        assert.strictEqual(split.report.warnings.length, 1);
+        assert.strictEqual(split.report.warnings[0].code, "visit_moved_dish_stayed");
+        assert.strictEqual(split.report.warnings[0].visitId, srcVisit.id);
+        assert.deepStrictEqual(await db.validateStateIntegrity(), { valid: true, issues: [] });
+
+        db.close();
     });
 
     /* -------------------------------------------------------------- */

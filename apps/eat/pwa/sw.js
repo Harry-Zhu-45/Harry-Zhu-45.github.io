@@ -199,9 +199,15 @@ self.addEventListener("fetch", function(event) {
      * 只改 sw.js 自身时指纹不变（它被排除在指纹之外），但浏览器仍然会因为
      * sw.js 的字节变了而安装新版本，上面的 install 照样会把清单重取一遍。
      */
+    // 在 fetch 事件同步阶段注册 waitUntil，避免浏览器回收 SW 或产生未捕获拒绝。
+    var resolveCacheWrite;
+    var cacheWrite = new Promise(function(resolve) { resolveCacheWrite = resolve; });
+    event.waitUntil(cacheWrite);
+
     event.respondWith(
         caches.match(request).then(function(cached) {
             if (cached) {
+                resolveCacheWrite();
                 return cached;
             }
             return fetch(request).then(function(response) {
@@ -210,11 +216,22 @@ self.addEventListener("fetch", function(event) {
                 if (response && response.ok && response.type === "basic") {
                     var copy = response.clone();
                     caches.open(CACHE_NAME).then(function(cache) {
-                        cache.put(request, copy);
-                    });
+                        return cache.put(request, copy);
+                    }).catch(function() {
+                        // 缓存写入失败不应产生未捕获拒绝，也不影响返回在线响应。
+                        return null;
+                    }).then(resolveCacheWrite);
+                } else {
+                    resolveCacheWrite();
                 }
                 return response;
+            }, function(error) {
+                resolveCacheWrite();
+                throw error;
             });
+        }, function(error) {
+            resolveCacheWrite();
+            throw error;
         })
     );
 });

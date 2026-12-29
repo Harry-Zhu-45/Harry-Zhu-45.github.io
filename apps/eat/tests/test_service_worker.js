@@ -746,6 +746,18 @@ async function checkAssetFetchedAndCachedOnMiss() {
     );
 }
 
+async function checkAssetCacheWriteUsesWaitUntilAndSurvivesFailure() {
+    const env = createSandbox({
+        putError: function() { return new Error("quota exceeded"); }
+    });
+    await env.fire("install", {});
+
+    const response = await env.intercept(assetRequest("extra-fail.js"));
+    assert.ok(response, "缓存写失败时仍应返回在线响应");
+    assert.strictEqual(env.calls.waited.length, 1, "静态资源 fetch 须在同步阶段注册 waitUntil");
+    await Promise.all(env.calls.waited);
+}
+
 async function checkErrorResponsesAreNotCached() {
     // 把 404/500 存下来会让一次偶发失败变成"永久失败"，刷新也修不好。
     const env = createSandbox({
@@ -844,6 +856,7 @@ async function main() {
     await test("20. 缓存为空时超时不 resolve undefined（继续等网络）", checkNavigationTimeoutWithEmptyCacheStillWaitsForNetwork);
     await test("21. 静态资源缓存命中时不发网络请求", checkAssetServedFromCacheWithoutNetwork);
     await test("22. 静态资源未命中时取网络并写入缓存", checkAssetFetchedAndCachedOnMiss);
+    await test("22b. 静态资源缓存写入挂进 waitUntil 且失败不破坏响应", checkAssetCacheWriteUsesWaitUntilAndSurvivesFailure);
     await test("23. 错误响应不被缓存", checkErrorResponsesAreNotCached);
     await test("24. 非 basic 响应不被缓存", checkNonBasicResponsesAreNotCached);
     await test("25. 产物里的缓存版本已替换成内容指纹", checkVersionFingerprintIsStamped);

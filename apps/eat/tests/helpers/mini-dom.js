@@ -53,6 +53,19 @@ class FakeElement {
         this.focused = false;
         this.files = null;
         this.scrolledIntoView = false;
+        this.open = false;
+    }
+
+    showModal() {
+        this.open = true;
+    }
+
+    close() {
+        this.open = false;
+    }
+
+    setCustomValidity(message) {
+        this.customValidity = String(message || "");
     }
 
     appendChild(child) {
@@ -197,7 +210,28 @@ const ELEMENT_IDS = [
     "food-ranking", "ranking-note", "trend-summary", "export-data-btn",
     "import-file-input", "import-data-btn", "import-preview", "import-summary",
     "merge-import-btn", "replace-import-btn",
-    "history-filters", "history-note", "history-more", "history-more-btn"
+    "history-filters", "history-note", "history-more", "history-more-btn",
+    "meal-dialog", "meal-title", "meal-shop", "meal-options", "cancel-meal",
+    "save-meal", "meal-temporary", "meal-note", "meal-error", "meal-temporary-list", "add-meal-temporary",
+    "shop-filters", "shop-meta-section", "shop-children-section", "dish-filters", "dishes",
+    "dish-dialog", "dish-form", "dish-title", "dish-name", "dish-sync", "dish-archived-note",
+    "comment", "counter", "dish-error", "delete-dish", "archive-dish", "cancel-dish", "save-dish",
+    "shop-meta-dialog", "shop-meta-form", "shop-meta-title", "shop-meta-shop",
+    "shop-meta-kind", "shop-meta-parent", "shop-meta-brand", "shop-meta-error",
+    "cancel-shop-meta", "save-shop-meta",
+    "merge-dialog", "merge-title", "merge-source", "merge-target",
+    "merge-sync-label", "merge-sync-history", "merge-sync-text", "merge-preview",
+    "merge-error", "cancel-merge", "confirm-merge",
+    "split-dialog", "split-title", "split-source", "split-name", "split-kind",
+    "split-parent", "split-brand", "split-archived",
+    "split-locations-block", "split-locations",
+    "split-extra-aliases", "split-extra-locations", "split-extra-tags",
+    "split-dishes", "split-history",
+    "split-sync-label", "split-sync-history", "split-sync-text", "split-preview",
+    "split-error", "cancel-split", "confirm-split",
+    "random-filters", "random-location", "random-kind", "random-tag", "random-dedupe-brand",
+    "shop-facet-filters", "filter-kind", "filter-location", "filter-brand", "filter-tag",
+    "group-by-brand", "clear-shop-facets", "brand-suggestions"
 ];
 
 /*
@@ -281,6 +315,21 @@ function createDom() {
 
     ELEMENT_IDS.forEach((id) => document.getElementById(id));
     document.body.ownerDocument = document;
+
+    const shopFilters = document.getElementById("shop-filters");
+    ["all", "rated", "empty", "archived"].forEach((value) => {
+        const button = document.createElement("button");
+        button.dataset.value = value;
+        shopFilters.appendChild(button);
+    });
+    const dishFilters = document.getElementById("dish-filters");
+    ["all", "good", "neutral", "bad", "unrated", "archived"].forEach((value) => {
+        const button = document.createElement("button");
+        button.dataset.value = value;
+        dishFilters.appendChild(button);
+    });
+    document.getElementById("dish-form").elements = { rating: { value: "" } };
+    document.getElementById("random-dedupe-brand").checked = true;
 
     /*
      * 等 index.js 的异步初始化跑完。

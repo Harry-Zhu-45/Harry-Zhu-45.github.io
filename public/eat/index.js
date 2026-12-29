@@ -64,10 +64,10 @@ var state = {
     history: [],
     pendingFoodChoice: null,
     loadFailed: false,
-    // 添加别名/标签后要重新聚焦的输入框（列表会整体重渲染）。
+    // 添加别名、地点或标签后要重新聚焦的输入框（列表会整体重渲染）。
     focusMeta: null,
     // 哪些店铺展开了编辑器。放在 state 里而不是 DOM 上：
-    // 每加一个别名/标签列表都会整体重渲染，只认 DOM 的话编辑器会自己收起来。
+    // 每加一个别名、地点或标签列表都会整体重渲染，只认 DOM 的话编辑器会自己收起来。
     expandedChoices: {},
     // 展开的输入框里"打了字还没提交"的内容（键是 id + 类别）。
     // 筛选框每敲一个字、或在别处加一个别名，整张列表都会重建，
@@ -83,6 +83,7 @@ var state = {
     historyShown: HISTORY_BATCH
 };
 var pendingImport = null;
+var pendingImportEmpty = false;
 
 function setStatus(message, type) {
     appStatus.textContent = message || "";
@@ -116,6 +117,11 @@ async function runAction(action, successMessage, onError) {
     var message = typeof successMessage === "function"
         ? successMessage(result)
         : successMessage;
+    if (pendingImport) {
+        hideImportPreview();
+        importFileInput.value = "";
+        message += "（数据已变化，请重新选择备份文件预览）";
+    }
     setStatus(message, "success");
 
     try {
@@ -231,13 +237,14 @@ async function loadState() {
     }
 }
 
-// 别名和标签只有请求字段和文案不同，读写共用一套实现。
+// 别名、地点和标签只有请求字段和文案不同，读写共用一套实现。
 var META_CONFIG = {
     aliases: { field: "alias", label: "别名", placeholder: "加别名（如 KFC）" },
+    locations: { field: "location", label: "地点", placeholder: "加地点（如 梅园）" },
     tags: { field: "tag", label: "标签", placeholder: "加标签（如 快餐）" }
 };
 
-// /api/state 下发的是 {id, alias}/{id, tag}；这里同时容忍裸字符串，
+// /api/state 下发的是 {id, alias}/{id, location}/{id, tag}；这里同时容忍裸字符串，
 // 免得一份手写的 state 把整个渲染打断。
 function metaValue(item, key) {
     if (item && typeof item === "object" && typeof item[key] === "string") {
@@ -257,7 +264,7 @@ function choiceKey(choice) {
     return choice.id + "|" + choice.name;
 }
 
-// 草稿的键：一个店铺的别名和标签各存一份。
+// 草稿的键：一个店铺的别名、地点和标签各存一份。
 function metaDraftKey(choice, kind) {
     return choiceKey(choice) + "|" + kind;
 }
@@ -265,6 +272,24 @@ function metaDraftKey(choice, kind) {
 // 从草稿键取回它属于哪个店铺（去掉末尾的类别）。
 function metaDraftOwner(key) {
     return String(key).slice(0, String(key).lastIndexOf("|"));
+}
+
+// 改名时同步迁移展开态和元信息草稿的键，避免 setState 按新名字裁剪掉它们。
+function migrateChoiceState(oldKey, newKey) {
+    if (!oldKey || !newKey || oldKey === newKey) {
+        return;
+    }
+    if (Object.prototype.hasOwnProperty.call(state.expandedChoices, oldKey)) {
+        state.expandedChoices[newKey] = state.expandedChoices[oldKey];
+        delete state.expandedChoices[oldKey];
+    }
+    var prefix = oldKey + "|";
+    Object.keys(state.metaDrafts).forEach(function(key) {
+        if (key.indexOf(prefix) === 0) {
+            state.metaDrafts[newKey + key.slice(oldKey.length)] = state.metaDrafts[key];
+            delete state.metaDrafts[key];
+        }
+    });
 }
 
 function setMetaDraft(key, value) {
@@ -308,7 +333,7 @@ function createMetaChip(kind, item, choice, preview) {
     return chip;
 }
 
-// 一行只读预览：别名和标签分别成行，且带类别前缀。
+// 一行只读预览：别名、地点和标签分别成行，且带类别前缀。
 // 没有值的类别不渲染空行，折叠态就不会被空格子撑高。
 function createMetaPreviewRow(kind, choice) {
     var values = metaItems(choice[kind]);
@@ -320,7 +345,7 @@ function createMetaPreviewRow(kind, choice) {
     var label = document.createElement("span");
 
     row.classList.add("meta-preview-row");
-    row.classList.add(kind === "aliases" ? "meta-preview-aliases" : "meta-preview-tags");
+    row.classList.add("meta-preview-" + kind);
     label.classList.add("meta-preview-label");
     label.textContent = META_CONFIG[kind].label;
     row.appendChild(label);
@@ -386,16 +411,19 @@ function createMetaRow(kind, choice) {
 var filterPartial = false;
 
 // 按筛选词挑出要显示的店铺。没有筛选词就原样返回整个列表。
-// 复用首页那套匹配（名字/别名/标签 + 归一化），而不是另写一遍 indexOf：
+// 复用首页那套匹配（名字/别名/地点/标签 + 归一化），而不是另写一遍 indexOf：
 // 搜「kfc」能通过别名找到肯德基，「快餐」能通过标签找到它。
 function visibleChoices() {
     var keyword = state.choiceFilter;
     filterPartial = false;
+    var pool = state.choices.filter(function(shop) {
+        return shopFilter === "archived" ? Boolean(shop.archived) : !shop.archived;
+    });
     if (!keyword) {
-        return state.choices;
+        return pool;
     }
 
-    var result = AppSearch.searchChoices(state.choices, keyword);
+    var result = AppSearch.searchChoices(pool, keyword);
     filterPartial = result.partial;
     // 管理列表要稳定顺序：按店铺目前的位置排，不按匹配得分排，
     // 否则筛选项的先后会随输入变化跳来跳去。
@@ -405,22 +433,56 @@ function visibleChoices() {
         .map(function(match) { return match.choice; });
 }
 
-function updateFilterNote(shown) {
-    var total = state.choices.length;
-    if (total === 0) {
+function updateFilterNote(shown, groupCount) {
+    var activeTotal = state.choices.filter(function(shop) { return !shop.archived; }).length;
+    var archivedTotal = state.choices.length - activeTotal;
+    var facetSummary = activeFacetSummary();
+    var facetSuffix = facetSummary ? "（" + facetSummary + "）" : "";
+    var groupSuffix = shopFacets.groupByBrand && typeof groupCount === "number" && groupCount < shown
+        ? "按品牌合并为 " + groupCount + " 项。"
+        : "";
+    if (shopFilter === "archived") {
+        if (archivedTotal === 0) {
+            setFilterNoteText("暂无已归档店铺。");
+            return;
+        }
+        if (!state.choiceFilter && !facetSummary) {
+            setFilterNoteText("共 " + archivedTotal + " 家已归档店铺。" + groupSuffix);
+            return;
+        }
+        if (shown === 0) {
+            setFilterNoteText(state.choiceFilter
+                ? "没有匹配「" + state.choiceFilter + "」的已归档店铺" + facetSuffix + "。"
+                : "暂无符合筛选条件的已归档店铺" + facetSuffix + "。");
+            return;
+        }
+        var archivedNote = "筛选出 " + shown + " / " + archivedTotal + " 家已归档店铺" + facetSuffix + "。" + groupSuffix;
+        if (filterPartial) {
+            archivedNote += "没有店铺同时包含全部关键词，下面是部分匹配。";
+        }
+        setFilterNoteText(archivedNote);
+        return;
+    }
+    if (state.choices.length === 0) {
         setFilterNoteText("还没有店铺，先在上面的输入框里添加。");
         return;
     }
-    if (!state.choiceFilter && shopFilter === "all") {
-        setFilterNoteText("共 " + total + " 家店铺。");
+    if (activeTotal === 0 && !state.choiceFilter && !facetSummary) {
+        setFilterNoteText("暂无使用中的店铺（" + archivedTotal + " 家已归档，可切换到「已归档」查看）。");
         return;
     }
-    if (!shown && !state.choiceFilter) return setFilterNoteText("暂无符合条件的店铺");
+    if (!state.choiceFilter && shopFilter === "all" && !facetSummary) {
+        setFilterNoteText("共 " + activeTotal + " 家店铺" + (archivedTotal ? "（另 " + archivedTotal + " 家已归档）" : "") + "。" + groupSuffix);
+        return;
+    }
+    if (!shown && !state.choiceFilter) {
+        return setFilterNoteText("暂无符合条件的店铺" + facetSuffix);
+    }
     if (shown === 0) {
-        setFilterNoteText("没有匹配「" + state.choiceFilter + "」的店铺。");
+        setFilterNoteText("没有匹配「" + state.choiceFilter + "」的店铺" + facetSuffix + "。");
         return;
     }
-    var note = "筛选出 " + shown + " / " + total + " 家店铺。";
+    var note = "筛选出 " + shown + " / " + activeTotal + " 家店铺" + facetSuffix + "。" + groupSuffix;
     if (filterPartial) {
         note += "没有店铺同时包含全部关键词，下面是部分匹配。";
     }
@@ -458,6 +520,7 @@ function setChoiceEditorOpen(choice, listItem, open, focusInput) {
         meta.classList.add("choice-meta");
         meta.id = "choice-meta-" + choice.id;
         meta.appendChild(createMetaRow("aliases", choice));
+        meta.appendChild(createMetaRow("locations", choice));
         meta.appendChild(createMetaRow("tags", choice));
         listItem.appendChild(meta);
         listItem.classList.add("choice-expanded");
@@ -496,7 +559,7 @@ function setChoiceEditorOpen(choice, listItem, open, focusInput) {
         }
         button.textContent = open ? "收起" : "编辑";
         button.setAttribute("aria-label",
-            (open ? "收起 " : "编辑 ") + choice.name + " 的别名和标签");
+            (open ? "收起 " : "编辑 ") + choice.name + " 的别名、地点和标签");
     }
 }
 
@@ -532,7 +595,7 @@ function createExpandButton(choice, expanded, listItem) {
         button.setAttribute("aria-controls", "choice-meta-" + choice.id);
     }
     button.setAttribute("aria-label",
-        (expanded ? "收起 " : "编辑 ") + choice.name + " 的别名和标签");
+        (expanded ? "收起 " : "编辑 ") + choice.name + " 的别名、地点和标签");
     button.textContent = expanded ? "收起" : "编辑";
     button.addEventListener("click", function() {
         toggleChoiceEditor(choice.id, listItem);
@@ -541,11 +604,28 @@ function createExpandButton(choice, expanded, listItem) {
 }
 
 function renderFoodChoices() {
-    const choices = visibleChoices().filter(shop => shopFilter === "all" ||
-        Boolean(shop.dishes?.length) === (shopFilter === "rated"));
+    const tabPool = state.choices.filter(shop => shopFilter === "archived" ? Boolean(shop.archived) : !shop.archived);
+    renderShopFacetControls(tabPool);
+    const choices = visibleChoices().filter(shop => {
+        if (!matchesShopFacets(shop, shopFacets)) return false;
+        if (shopFilter === "all" || shopFilter === "archived") return true;
+        return activeDishes(shop).length > 0 === (shopFilter === "rated");
+    });
     displayFoodChoice.replaceChildren();
-    updateFilterNote(choices.length);
-    choices.forEach(shop => displayFoodChoice.appendChild(renderShopRow(shop)));
+    if (shopFacets.groupByBrand) {
+        const groups = groupChoicesByBrand(choices);
+        updateFilterNote(choices.length, groups.length);
+        for (const group of groups) {
+            if (group.brand && group.shops.length > 1) {
+                displayFoodChoice.appendChild(renderBrandGroupRow(group));
+            } else {
+                displayFoodChoice.appendChild(renderShopRow(group.shops[0]));
+            }
+        }
+    } else {
+        updateFilterNote(choices.length);
+        choices.forEach(shop => displayFoodChoice.appendChild(renderShopRow(shop)));
+    }
     renderDetail();
     restoreMetaFocus();
 }
@@ -564,8 +644,23 @@ function renderShopEditor(choice) {
     head.appendChild(name);
     actions.classList.add("choice-actions");
     actions.appendChild(action("改名", () => {
-        const value = window.prompt("修改店名", choice.name);
-        if (value !== null) runAction(() => AppApi.renameShop(choice.id, value), "店名已更新");
+        const input = document.createElement("input");
+        input.value = choice.name;
+        input.setAttribute("aria-label", "修改店名");
+        const sync = historySyncOption(choice.id, choice.name);
+        const save = action("保存", async () => {
+            save.disabled = true;
+            const oldKey = choiceKey(choice);
+            const outcome = await runAction(async () => {
+                const result = await AppApi.renameShop(choice.id, input.value, { updateHistory: sync.checkbox.checked });
+                migrateChoiceState(oldKey, choiceKey(result.choice));
+                return result;
+            }, result => result.updatedHistoryCount
+                ? "店名已更新，已同步 " + result.updatedHistoryCount + " 条历史" : "店名已更新");
+            if (!outcome.ok) save.disabled = false;
+        });
+        head.replaceChildren(input, sync.label, save, action("取消", () => head.replaceChildren(name, actions)));
+        input.focus();
     }));
     actions.appendChild(createExpandButton(choice, expanded, listItem));
     button.type = "button";
@@ -574,7 +669,12 @@ function renderShopEditor(choice) {
     button.setAttribute("aria-label", "删除 " + choice.name);
     button.textContent = "删除";
     button.addEventListener("click", function() {
-        if (window.confirm("删除「" + choice.name + "」及其 " + choice.dishes.length + " 道菜和评价？用餐历史会保留。")) {
+        var childCount = state.choices.filter(function(item) { return item.parentId === choice.id; }).length;
+        var message = "删除「" + choice.name + "」及其 " + (choice.dishes || []).length + " 道菜和评价？用餐历史会保留。";
+        if (childCount) {
+            message += "下属 " + childCount + " 个档口将解除父级归属。";
+        }
+        if (window.confirm(message)) {
             deleteFoodChoice(choice.id, button);
         }
     });
@@ -584,7 +684,7 @@ function renderShopEditor(choice) {
     var preview = document.createElement("div");
     preview.classList.add("choice-preview");
     // 别名在前：搜「KFC」靠的就是它，比标签更常看。
-    ["aliases", "tags"].forEach(function(kind) {
+    ["aliases", "locations", "tags"].forEach(function(kind) {
         var row = createMetaPreviewRow(kind, choice);
         if (row) {
             preview.appendChild(row);
@@ -617,7 +717,7 @@ function revealChoice(choiceId) {
     }
 }
 
-// 添加别名/标签后列表会整体重渲染：把焦点放回同一个输入框，方便连续加几条。
+// 添加别名、地点或标签后列表会整体重渲染：把焦点放回同一个输入框，方便连续加几条。
 function restoreMetaFocus() {
     var pending = state.focusMeta;
     if (!pending) {
@@ -635,10 +735,22 @@ function restoreMetaFocus() {
 function searchMetaSummary(choice) {
     var parts = [];
     var aliases = metaItems(choice.aliases);
+    var locations = metaItems(choice.locations);
     var tags = metaItems(choice.tags);
+    if (choice.kind && choice.kind !== "shop") {
+        parts.push("类型 " + shopKindLabel(choice.kind));
+    }
+    if (choice.brand) {
+        parts.push("品牌 " + choice.brand);
+    }
     if (aliases.length) {
         parts.push("别名 " + aliases.map(function(item) {
             return metaValue(item, "alias");
+        }).join("、"));
+    }
+    if (locations.length) {
+        parts.push("地点 " + locations.map(function(item) {
+            return metaValue(item, "location");
         }).join("、"));
     }
     if (tags.length) {
@@ -651,7 +763,12 @@ function searchMetaSummary(choice) {
 
 function renderFoodSearchResults() {
     foodSearchResults.replaceChildren();
-    var result = AppSearch.searchChoices(state.choices, foodSearchInput.value);
+    var activePool = state.choices.filter(function(shop) { return !shop.archived; });
+    var archivedPool = state.choices.filter(function(shop) { return Boolean(shop.archived); });
+    var result = AppSearch.searchChoices(activePool, foodSearchInput.value);
+    var archivedResult = archivedPool.length
+        ? AppSearch.searchChoices(archivedPool, foodSearchInput.value)
+        : { matches: [] };
 
     byId("recent-block").hidden = Boolean(result.keyword);
     if (!result.keyword) {
@@ -665,7 +782,9 @@ function renderFoodSearchResults() {
     if (result.matches.length === 0) {
         var emptyItem = document.createElement("li");
         emptyItem.classList.add("empty-search");
-        emptyItem.textContent = "没有找到匹配的店铺。可以在「店铺」里添加它，或给已有店铺加一个别名/标签。";
+        emptyItem.textContent = archivedResult.matches.length
+            ? "未找到使用中的匹配店铺。另有 " + archivedResult.matches.length + " 家已归档店铺匹配，可在「店铺 → 已归档」查看。"
+            : "没有找到匹配的店铺。可以在「店铺」里添加它，或给已有店铺加一个别名、地点或标签。";
         foodSearchResults.appendChild(emptyItem);
         return;
     }
@@ -682,7 +801,8 @@ function renderFoodSearchResults() {
         var resultItem = document.createElement("li");
         var resultButton = document.createElement("button");
         var nameSpan = document.createElement("span");
-        var metaText = [searchMetaSummary(choice), matchedDishes(choice, result.keyword)].filter(Boolean).join(" · ");
+        var dishSummary = matchedDishes(choice, result.keyword);
+        var metaText = [searchMetaSummary(choice), dishSummary ? "菜品 " + dishSummary : ""].filter(Boolean).join(" · ");
 
         resultButton.type = "button";
         nameSpan.textContent = choice.name;
@@ -699,10 +819,21 @@ function renderFoodSearchResults() {
         resultItem.appendChild(resultButton);
         foodSearchResults.appendChild(resultItem);
     });
+
+    if (archivedResult.matches.length) {
+        var archivedHint = document.createElement("li");
+        archivedHint.classList.add("search-partial-note");
+        archivedHint.textContent = "另有 " + archivedResult.matches.length + " 家已归档店铺匹配，可在「店铺 → 已归档」查看。";
+        foodSearchResults.appendChild(archivedHint);
+    }
 }
 
 function formatHistoryDate(selectedAt) {
-    return new Date(selectedAt).toLocaleString("zh-CN", {
+    var date = new Date(selectedAt);
+    if (isNaN(date.getTime())) {
+        return "时间无效";
+    }
+    return date.toLocaleString("zh-CN", {
         year: "numeric",
         month: "numeric",
         day: "numeric",
@@ -764,6 +895,12 @@ function focusActiveHistoryFilter() {
     }
 }
 
+function historyLabel(item, linked) {
+    const meal = item.items?.map(dish => dish.name).join("、") || item.food;
+    const spot = item.spotNameSnapshot ?? linked?.name;
+    return spot && spot !== meal ? meal + " · " + spot : meal;
+}
+
 function renderHistory() {
     // 加载失败时 renderUnavailableStates() 已经写好错误文案；筛选或
     // 「显示更多」的点击不能把它覆盖成「还没有选择记录」。
@@ -823,7 +960,8 @@ function renderHistory() {
         const day = new Date(item.selectedAt).toLocaleDateString();
         if (lastDay !== day) historyItem.dataset.day = day;
         lastDay = day;
-        details.textContent = item.food + " · " + formatHistoryDate(item.selectedAt);
+        details.textContent = historyLabel(item, linked) + " · " + formatHistoryDate(item.selectedAt)
+            + (item.note ? " · 备注：" + item.note : "");
         historyItem.appendChild(details);
 
         if (item.editable || item.deletable) {
@@ -839,8 +977,7 @@ function renderHistory() {
                 actions.appendChild(editButton);
             }
 
-            // deletable 由后端计算：编辑窗口（五天）内的记录、以及时间戳损坏或落在未来的
-            // 垃圾记录都可删（后者如果不可删，用户只能清空全部历史）。
+            // deletable 由 store 计算：正常记录与时间戳损坏或落在未来的记录均可删。
             if (item.deletable) {
                 deleteButton.type = "button";
                 deleteButton.textContent = "删除";
@@ -875,16 +1012,23 @@ function renderHistory() {
 // 这样榜首永远是满格，后面几条的差距一眼能看出来；百分比按总次数算在文字里。
 // 不引入图表库、SVG 或 canvas：断网要能用，node 的 DOM 桩也要能验证。
 function buildRanking() {
-    const shops = new Map(state.choices.map(shop => [shop.id, shop.name]));
+    const shops = new Map(state.choices.map(shop => [shop.id, shop]));
+    const liveNames = new Set(state.choices.map(shop => shop.name));
     const counts = new Map();
     for (const row of state.history) {
-        // 删除后重新添加同名店铺时，旧记录不会计入新店。
-        const key = row.shopId ?? row.food;
-        const entry = counts.get(key) || { food: shops.get(row.shopId) || row.food, count: 0 };
+        const linked = row.shopId !== null && row.shopId !== undefined && shops.has(row.shopId);
+        // 删除后重新添加同名店铺时，旧记录与孤儿 shopId 按食物名单独统计，不并入新店或互相混并。
+        const key = linked ? "shop:" + row.shopId : "food:" + row.food;
+        const shop = linked ? shops.get(row.shopId) : null;
+        const rawLabel = shop ? shop.name : row.food;
+        const food = shop
+            ? (shop.archived ? shop.name + "（已归档）" : shop.name)
+            : (liveNames.has(rawLabel) ? rawLabel + "（已删或未关联）" : rawLabel);
+        const entry = counts.get(key) || { food, count: 0, linked };
         entry.count++;
         counts.set(key, entry);
     }
-    return [...counts.values()].sort((a, b) => b.count - a.count || a.food.localeCompare(b.food));
+    return [...counts.values()].sort((a, b) => b.count - a.count || (b.linked ? 1 : 0) - (a.linked ? 1 : 0) || a.food.localeCompare(b.food));
 }
 
 function renderRanking(ranking, total) {
@@ -935,8 +1079,8 @@ function renderRanking(ranking, total) {
     });
 
     rankingNote.textContent = limit > 0 && ranking.length > limit
-        ? "共 " + ranking.length + " 家店铺，显示前 " + limit + " 家（按确认次数排序）。"
-        : "共 " + ranking.length + " 家店铺，已全部列出。";
+        ? "共 " + ranking.length + " 项，显示前 " + limit + " 项（按确认次数排序）。"
+        : "共 " + ranking.length + " 项，已全部列出。";
 }
 
 function renderStatistics() {
@@ -990,8 +1134,23 @@ async function editHistoryItem(id) {
 
     input.type = "text";
     input.value = item.food;
-    input.maxLength = 40;
-    input.setAttribute("aria-label", "食物名称");
+    const fields = [input];
+    const structured = Array.isArray(item.items);
+    if (structured && item.items.length) {
+        for (const dish of item.items.slice(1)) {
+            const field = document.createElement("input");
+            field.value = dish.name;
+            fields.push(field);
+        }
+        fields.forEach((field, index) => field.setAttribute("aria-label", "菜品 " + (index + 1)));
+        const spot = document.createElement("input");
+        spot.value = item.spotNameSnapshot;
+        spot.placeholder = "店名";
+        spot.setAttribute("aria-label", "历史店名");
+        fields.push(spot);
+    } else {
+        input.setAttribute("aria-label", "历史店名");
+    }
     timeInput.type = "datetime-local";
     timeInput.value = originalTimeValue;
     timeInput.setAttribute("aria-label", "选择时间");
@@ -1000,7 +1159,7 @@ async function editHistoryItem(id) {
     cancelButton.type = "button";
     cancelButton.textContent = "取消";
     editor.classList.add("history-editor");
-    editor.appendChild(input);
+    fields.forEach(field => editor.appendChild(field));
     editor.appendChild(timeInput);
     editor.appendChild(saveButton);
     editor.appendChild(cancelButton);
@@ -1026,7 +1185,11 @@ async function editHistoryItem(id) {
         }
         saveButton.disabled = true;
         var outcome = await runAction(function() {
-            return AppApi.updateHistory(id, updatedFood, updatedTime);
+            const names = structured ? {
+                spotNameSnapshot: fields[fields.length - 1].value,
+                items: item.items.map((dish, index) => ({ dishId: dish.dishId, name: fields[index].value }))
+            } : undefined;
+            return AppApi.updateHistory(id, updatedFood, updatedTime, item.shopId, names);
         }, "历史记录已更新");
         if (outcome.ok && outcome.refreshed) {
             return; // 成功且已刷新，整行会被 renderAll 重建
@@ -1039,7 +1202,7 @@ async function editHistoryItem(id) {
         }
     });
 
-    [input, timeInput].forEach(function(field) {
+    [...fields, timeInput].forEach(function(field) {
         field.addEventListener("keydown", function(event) {
             if (event.key === "Enter") {
                 event.preventDefault();
@@ -1107,6 +1270,7 @@ async function addFoodChoice() {
                 choiceFilterInput.value = "";
             }
             shopFilter = "all";
+            resetShopFacets();
             selectTab("shop-filters", shopFilter);
             byId("add-shop").hidden = true;
             renderFoodChoices();
@@ -1134,7 +1298,9 @@ async function addChoiceMeta(choice, kind, input) {
     var outcome = await runAction(function() {
         return kind === "aliases"
             ? AppApi.addChoiceAlias(choice.id, value)
-            : AppApi.addChoiceTag(choice.id, value);
+            : kind === "locations"
+                ? AppApi.addChoiceLocation(choice.id, value)
+                : AppApi.addChoiceTag(choice.id, value);
     }, config.label + "已添加", setChoiceFormError);
     if (!outcome.ok) {
         // 失败时列表没重渲染，输入框里还是用户打的内容；把草稿放回去，
@@ -1156,7 +1322,9 @@ async function removeChoiceMeta(choiceId, kind, metaId, button) {
     var outcome = await runAction(function() {
         return kind === "aliases"
             ? AppApi.deleteChoiceAlias(choiceId, metaId)
-            : AppApi.deleteChoiceTag(choiceId, metaId);
+            : kind === "locations"
+                ? AppApi.deleteChoiceLocation(choiceId, metaId)
+                : AppApi.deleteChoiceTag(choiceId, metaId);
     }, config.label + "已删除", setChoiceFormError);
     if (!outcome.ok) {
         // 没删成就必须把按钮放开：runAction 失败时不会重渲染，
@@ -1189,7 +1357,7 @@ async function deleteFoodChoice(id, button) {
     if (outcome.ok && !outcome.refreshed) {
         // 已经删掉了，只是列表没刷新成功：至少把这一行从界面上移走。
         // 删除按钮嵌在 .choice-head 里，所以要往上找到整个 li，
-        // 否则别名/标签那两行会留在页面上。
+        // 否则别名、地点或标签那一行会留在页面上。
         var listItem = button.closest("li");
         if (listItem) {
             listItem.remove();
@@ -1206,30 +1374,34 @@ function selectFoodChoice(foodName) {
 
 function generateRandomFood() {
     setFormError("");
-    if (state.choices.length === 0) {
-        setFormError("没有可选的食物，无法进行随机选择");
+    const result = pickRandomChoice(state.choices, {
+        location: randomFacets.location,
+        kind: randomFacets.kind,
+        tag: randomFacets.tag,
+        dedupeBrand: randomFacets.dedupeBrand,
+        excludeShopId: state.pendingShopId
+    });
+    if (!result.choice) {
+        if (hasActiveRandomFacets()) {
+            setFormError("当前筛选条件下没有可选店铺，请调整地点、类型或标签");
+        } else {
+            setFormError(state.choices.length
+                ? "没有未归档的店铺，无法进行随机选择"
+                : "没有可选的食物，无法进行随机选择");
+        }
         return;
     }
 
-    const pool = state.choices.length > 1 ? state.choices.filter(shop => shop.id !== state.pendingShopId) : state.choices;
-    selectFoodChoice(pool[Math.floor(Math.random() * pool.length)].name);
+    selectFoodChoice(result.choice.name);
 }
 
 async function confirmFoodChoice() {
     if (!state.pendingFoodChoice) {
         return;
     }
-
     confirmChoiceBtn.disabled = true;
-    // 只有写入成功才清空待确认结果；否则刷新失败会让用户重复写入同一条历史。
-    var outcome = await runAction(function() {
-        return AppApi.addHistory(state.pendingFoodChoice);
-    }, "已加入历史记录");
+    await openMealDialog(state.pendingShopId);
     confirmChoiceBtn.disabled = false;
-
-    if (outcome.ok) {
-        cancelFoodChoice();
-    }
 }
 
 function cancelFoodChoice() {
@@ -1267,6 +1439,7 @@ async function clearHistory() {
 
 function hideImportPreview() {
     pendingImport = null;
+    pendingImportEmpty = false;
     importPreview.hidden = true;
     importSummary.textContent = "";
     mergeImportBtn.disabled = false;
@@ -1276,14 +1449,61 @@ function hideImportPreview() {
 function showImportPreview(result) {
     pendingImport = result.payload;
     var summary = result.preview.summary;
-    importSummary.textContent = [
-        "店铺：" + summary.choiceCount + " 条（现有重复 " + summary.existingChoiceCount
-            + " 条；含别名 " + summary.aliasCount + " 条、标签 " + summary.tagCount + " 条）",
-        pendingImport.schemaVersion === 2 ? "旧版备份不含菜品，覆盖会移除当前菜品" :
-            "菜品 " + summary.dishCount + " 道，文字评价 " + summary.commentCount + " 条，合并冲突 " + summary.dishConflicts + " 道（保留本地）",
-        "历史记录：" + summary.historyCount + " 条（ID 冲突 " + summary.historyIdConflictCount + " 条）",
-        "无效项：" + summary.invalidCount + " 条，文件内重复：" + summary.duplicateCount + " 条"
+    var isV2 = pendingImport.schemaVersion === 2;
+    pendingImportEmpty = summary.choiceCount === 0 && summary.historyCount === 0;
+    mergeImportBtn.disabled = false;
+    replaceImportBtn.disabled = pendingImportEmpty;
+    var backupLine = "备份内容：" + [
+        "店铺 " + summary.choiceCount + " 家（与本机同名 " + summary.existingChoiceCount
+            + " 家；含别名 " + summary.aliasCount + " 条、地点 " + summary.locationCount
+            + " 条、标签 " + summary.tagCount + " 条）",
+        isV2
+            ? "不含菜品（v2 旧版备份）"
+            : "菜品 " + summary.dishCount + " 道、文字评价 " + summary.commentCount + " 条",
+        "历史 " + summary.historyCount + " 条（ID 冲突 " + summary.historyIdConflictCount + " 条）",
+        "无效项 " + summary.invalidCount + " 条，文件内重复 " + summary.duplicateCount + " 条"
     ].join("；");
+    var mergeParts = ["仅合并新增店铺/别名/地点/标签与不重复 ID 的历史"];
+    if (!isV2) {
+        mergeParts.push("菜品冲突 " + summary.dishConflicts + " 道（保留本地）");
+    }
+    var mergeLine = "合并导入：" + mergeParts.join("；");
+    var replaceParts = [];
+    if (summary.choiceCount === 0 && summary.historyCount === 0) {
+        replaceParts.push("空备份不会覆盖本机数据");
+    } else {
+        replaceParts.push(summary.backupExportedAt
+            ? "备份导出时间 " + formatHistoryDate(summary.backupExportedAt)
+            : "备份不含导出时间");
+        if (summary.localLatestHistoryAt) {
+            replaceParts.push("本机最新历史 " + formatHistoryDate(summary.localLatestHistoryAt));
+        }
+        if (summary.replaceRemovedChoiceCount === 0 && summary.replaceRemovedHistoryCount === 0) {
+            replaceParts.push("不会移除本机现有店铺或历史");
+        } else {
+            var removed = [];
+            if (summary.replaceRemovedChoiceCount > 0) {
+                removed.push(summary.replaceRemovedChoiceCount + " 家店");
+            }
+            if (summary.replaceRemovedHistoryCount > 0) {
+                var historyLoss = summary.replaceRemovedHistoryCount + " 条历史";
+                if (summary.replaceNewerHistoryCount > 0) {
+                    historyLoss += "（其中 " + summary.replaceNewerHistoryCount + " 条晚于备份导出时间）";
+                }
+                removed.push(historyLoss);
+            }
+            replaceParts.push("会移除本机 " + removed.join("、"));
+        }
+        if (isV2) {
+            replaceParts.push("旧版备份不含菜品，会移除本机 " + summary.localDishCount + " 道菜");
+        }
+    }
+    var replaceLine = "覆盖导入：" + replaceParts.join("；");
+    var previewLines = [backupLine, mergeLine, replaceLine];
+    if (Array.isArray(summary.migrationWarnings) && summary.migrationWarnings.length > 0) {
+        previewLines.push("迁移提示：" + summary.migrationWarnings.length + " 条（" + summary.migrationWarnings.join("；") + "）");
+    }
+    importSummary.textContent = previewLines.join("。");
     importPreview.hidden = false;
 }
 
@@ -1299,26 +1519,38 @@ async function handleImportFile() {
         setStatus("备份校验完成，请选择导入方式", "success");
     } catch (error) {
         setStatus(error.message, "error");
+    } finally {
+        // 校验完成后也清空，确保同名备份修改后再次选择仍会触发 change。
         importFileInput.value = "";
     }
 }
 
-function importSummaryMessage(mode, summary) {
+function importSummaryMessage(mode, summary, schemaVersion) {
     var parts = [mode === "replace" ? "数据已覆盖导入" : "数据已合并导入"];
     parts.push("店铺 " + summary.choiceCount + " 条");
-    parts.push("新增菜品 " + summary.insertedDishes + " 道，保留本地冲突 " + summary.dishConflicts + " 道");
+    if (schemaVersion === 2) {
+        parts.push("未包含菜品");
+    } else if (mode === "replace") {
+        parts.push("导入菜品 " + summary.insertedDishes + " 道");
+    } else {
+        parts.push("新增菜品 " + summary.insertedDishes + " 道，保留本地冲突 " + summary.dishConflicts + " 道");
+    }
     parts.push("历史 " + summary.historyCount + " 条");
-    if (summary.insertedAliasCount || summary.insertedTagCount) {
-        parts.push("别名 " + summary.insertedAliasCount + " 条、标签 " + summary.insertedTagCount + " 条");
+    if (summary.insertedAliasCount || summary.insertedLocationCount || summary.insertedTagCount) {
+        parts.push("别名 " + summary.insertedAliasCount + " 条、地点 " + summary.insertedLocationCount
+            + " 条、标签 " + summary.insertedTagCount + " 条");
     }
     if (summary.skippedMetaCount) {
-        parts.push("跳过已存在或超出上限的别名/标签 " + summary.skippedMetaCount + " 条");
+        parts.push("跳过已存在或超出上限的别名/地点/标签 " + summary.skippedMetaCount + " 条");
     }
     if (summary.skippedConflictCount) {
         parts.push("跳过 ID 冲突 " + summary.skippedConflictCount + " 条");
     }
     if (summary.invalidCount) {
         parts.push("忽略无效项 " + summary.invalidCount + " 条");
+    }
+    if (Array.isArray(summary.migrationWarnings) && summary.migrationWarnings.length > 0) {
+        parts.push("迁移提示 " + summary.migrationWarnings.length + " 条");
     }
     if (summary.snapshot) {
         parts.push("覆盖前的数据可在本地快照中恢复");
@@ -1332,24 +1564,30 @@ async function applyPendingImport(mode) {
     if (!pendingImport) {
         return;
     }
+    if (mode === "replace" && pendingImportEmpty) {
+        setStatus("备份中没有数据，已阻止覆盖导入", "error");
+        return;
+    }
     if (mode === "replace" && !window.confirm("覆盖导入会替换本机全部店铺、菜品评价和历史记录，确定继续吗？")) {
         return;
     }
 
+    var schemaVersion = pendingImport.schemaVersion;
+    var emptyBackup = pendingImportEmpty;
     mergeImportBtn.disabled = true;
     replaceImportBtn.disabled = true;
     try {
         var result = await AppApi.applyImport(pendingImport, mode);
     } catch (error) {
         mergeImportBtn.disabled = false;
-        replaceImportBtn.disabled = false;
+        replaceImportBtn.disabled = emptyBackup;
         setStatus(error.message, "error");
         return;
     }
 
     // 导入接口已经返回最新状态，不需要再请求一次 /api/state。
     resetAfterRestore(result.state);
-    setStatus(importSummaryMessage(mode, result.summary), "success");
+    setStatus(importSummaryMessage(mode, result.summary, schemaVersion), "success");
 }
 
 function triggerDownload(blob, filename) {

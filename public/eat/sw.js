@@ -22,7 +22,7 @@
  */
 
 /*
- * 缓存名里的版本。c6587834dd7a 由 tools/prepare_pwa.py 在打包时替换成
+ * 缓存名里的版本。4aa449f1cef2 由 tools/prepare_pwa.py 在打包时替换成
  * 产物内容的指纹（除 sw.js 自身外的全部文件）。
  *
  * 为什么不是手写的 "v1"：手工版本号是"用户永远看到旧页面"的经典成因——改了 JS
@@ -33,7 +33,7 @@
  * 指纹变了之后的流程是：浏览器发现 sw.js 变了 -> 装新版本 -> 停在 waiting ->
  * bootstrap.js 弹提示 -> 用户点「立即更新」-> 跳过等待 -> 刷新拿到新文件。
  */
-var VERSION = "c6587834dd7a";
+var VERSION = "4aa449f1cef2";
 // 缓存名带应用前缀：同一个 origin 上还可能有别的页面（比如桌面版被一起
 // 部署到根目录），前缀能保证清理时不会误删别人的缓存。
 var CACHE_PREFIX = "what-should-we-eat-";
@@ -199,9 +199,15 @@ self.addEventListener("fetch", function(event) {
      * 只改 sw.js 自身时指纹不变（它被排除在指纹之外），但浏览器仍然会因为
      * sw.js 的字节变了而安装新版本，上面的 install 照样会把清单重取一遍。
      */
+    // 在 fetch 事件同步阶段注册 waitUntil，避免浏览器回收 SW 或产生未捕获拒绝。
+    var resolveCacheWrite;
+    var cacheWrite = new Promise(function(resolve) { resolveCacheWrite = resolve; });
+    event.waitUntil(cacheWrite);
+
     event.respondWith(
         caches.match(request).then(function(cached) {
             if (cached) {
+                resolveCacheWrite();
                 return cached;
             }
             return fetch(request).then(function(response) {
@@ -210,11 +216,22 @@ self.addEventListener("fetch", function(event) {
                 if (response && response.ok && response.type === "basic") {
                     var copy = response.clone();
                     caches.open(CACHE_NAME).then(function(cache) {
-                        cache.put(request, copy);
-                    });
+                        return cache.put(request, copy);
+                    }).catch(function() {
+                        // 缓存写入失败不应产生未捕获拒绝，也不影响返回在线响应。
+                        return null;
+                    }).then(resolveCacheWrite);
+                } else {
+                    resolveCacheWrite();
                 }
                 return response;
+            }, function(error) {
+                resolveCacheWrite();
+                throw error;
             });
+        }, function(error) {
+            resolveCacheWrite();
+            throw error;
         })
     );
 });

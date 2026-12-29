@@ -37,9 +37,9 @@
         throw new Error("database.js 依赖 store.js，请确认它在前面加载");
     }
 
-    // 本地存储结构版本。它和 SQLite 的 user_version、JSON 导出的 schemaVersion
+    // 本地存储结构版本。它和快照结构版本（3）、JSON 导出的 schemaVersion（5）
     // 是三件独立的事，不要合并成同一个数字。
-    var STORAGE_SCHEMA_VERSION = 2;
+    var STORAGE_SCHEMA_VERSION = 3;
     var DEFAULT_NAME = "what-should-we-eat";
 
     var STORE_CHOICES = "choices";
@@ -74,6 +74,30 @@
      * （升级事务结束前开不了新事务）。整段跑在一个事务里，抛异常就整体回滚，
      * 库留在升级前的版本，而不是"表建了一半、版本号没动"。
      */
+    /*
+     * 快照裁剪：只保留最近 SNAPSHOT_LIMIT 份。
+     *
+     * 本事务又写了一份新快照（createdAt 是刚取的，一定最新），所以旧的
+     * 只保留 SNAPSHOT_LIMIT - 1 份。排序用 createdAt，同毫秒时用自增 id
+     * 兜底——只按 createdAt 排会在同一毫秒里退化成"任意顺序"。
+     */
+    function pruneSnapshots(snapshotsStore, existing, keepFromExisting) {
+        var limit = typeof keepFromExisting === "number"
+            ? keepFromExisting
+            : AppStore.SNAPSHOT_LIMIT - 1;
+        if (existing.length <= limit) {
+            return;
+        }
+        existing.slice().sort(function(left, right) {
+            if (left.createdAt !== right.createdAt) {
+                return left.createdAt < right.createdAt ? 1 : -1;
+            }
+            return right.id - left.id;
+        }).slice(limit).forEach(function(item) {
+            snapshotsStore.delete(item.id);
+        });
+    }
+
     var UPGRADES = {
         1: function(db) {
             if (!db.objectStoreNames.contains(STORE_CHOICES)) {
@@ -107,6 +131,41 @@
             const rows = history.getAll();
             rows.onsuccess = function() {
                 const state = AppStore.normalizeState({ choices: choices.result, history: rows.result });
+                state.choices.forEach(shop => shops.put(toStoredChoice(shop)));
+                state.history.forEach(row => history.put(toStoredHistory(row)));
+            };
+        },
+        3: function(db, tx) {
+            // 升级到 v5 逻辑模型前先保存完整快照，保障可回滚；不改动 metadata.initialized。
+            if (!db.objectStoreNames.contains(STORE_HISTORY)) return;
+            const shops = tx.objectStore(STORE_CHOICES);
+            const history = tx.objectStore(STORE_HISTORY);
+            const metadata = tx.objectStore(STORE_METADATA);
+            const snapshots = tx.objectStore(STORE_SNAPSHOTS);
+            const choicesReq = shops.getAll();
+            const historyReq = history.getAll();
+            const metaReq = metadata.get(META_KEY);
+            const snapReq = snapshots.getAll();
+            snapReq.onsuccess = function() {
+                const rawChoices = choicesReq.result || [];
+                const rawHistory = historyReq.result || [];
+                const rawMeta = metaReq.result && metaReq.result.value ? metaReq.result.value : null;
+                if (rawChoices.length > 0 || rawHistory.length > 0) {
+                    const preSnapshot = {
+                        schemaVersion: 2,
+                        createdAt: new Date().toISOString(),
+                        choices: JSON.parse(JSON.stringify(rawChoices)),
+                        history: JSON.parse(JSON.stringify(rawHistory)),
+                        meta: JSON.parse(JSON.stringify(rawMeta || AppStore.createMeta()))
+                    };
+                    snapshots.put(preSnapshot);
+                    pruneSnapshots(snapshots, snapReq.result || []);
+                }
+                const state = AppStore.normalizeState({
+                    choices: rawChoices.map(fromStoredChoice),
+                    history: rawHistory.map(fromStoredHistory),
+                    meta: rawMeta
+                });
                 state.choices.forEach(shop => shops.put(toStoredChoice(shop)));
                 state.history.forEach(row => history.put(toStoredHistory(row)));
             };
@@ -308,20 +367,26 @@
             opening = null;
         }
 
-        // 存储里的记录 -> store.js 的 state。
-        function toState(choiceRows, historyRows, metaRow) {
-            return AppStore.normalizeState({
+        // 原始存储记录（不经 normalizeState 清洗），供完整性检查和破坏性操作前快照使用。
+        function toRawState(choiceRows, historyRows, metaRow) {
+            return {
                 choices: choiceRows.map(fromStoredChoice),
                 history: historyRows.map(fromStoredHistory),
                 meta: metaRow && metaRow.value ? metaRow.value : null
-            });
+            };
+        }
+
+        // 存储里的记录 -> store.js 的 state。
+        function toState(choiceRows, historyRows, metaRow) {
+            return AppStore.normalizeState(toRawState(choiceRows, historyRows, metaRow));
         }
 
         /*
          * 只读路径。三个读取一起发出去、再分别 await：中途 await 单个结果
          * 会让事务在回到事件循环时提交，后面的读取就发不出去了。
          */
-        function readOnly(handler) {
+        function readOnly(handler, options) {
+            var raw = Boolean(options && options.raw);
             return connect().then(function(db) {
                 var transaction = db.transaction(STORES, "readonly");
                 var done = transactionDone(transaction);
@@ -331,7 +396,10 @@
                     requestToPromise(transaction.objectStore(STORE_METADATA).get(META_KEY))
                 ]);
                 return Promise.all([reads, done]).then(function(outcome) {
-                    return handler(toState(outcome[0][0], outcome[0][1], outcome[0][2]));
+                    var state = raw
+                        ? toRawState(outcome[0][0], outcome[0][1], outcome[0][2])
+                        : toState(outcome[0][0], outcome[0][1], outcome[0][2]);
+                    return handler(state);
                 });
             }).catch(function(error) {
                 throw toPublicError(error);
@@ -341,10 +409,12 @@
         /*
          * 写路径：读 -> 改 -> 写 -> 等 complete。
          *
-         * mutator 必须同步，并且只能改传进来的 state。它返回
-         * `{result, snapshot?}`；抛异常时显式中止事务，存储保持原样。
+         * mutator 必须同步，并且只能改传进来的 state（或返回新的 change.state）。
+         * 它返回 `{result, snapshot?, state?}`；抛异常时显式中止事务，存储保持原样。
+         * 传入 `{raw: true}` 时不先经过 normalizeState，以便校验与快照看到原始记录。
          */
-        function readWrite(mutator) {
+        function readWrite(mutator, options) {
+            var raw = Boolean(options && options.raw);
             return connect().then(function(db) {
                 var transaction = db.transaction(STORES, "readwrite");
                 var done = transactionDone(transaction);
@@ -361,10 +431,14 @@
                 ]);
 
                 return reads.then(function(rows) {
-                    var state = toState(rows[0], rows[1], rows[2]);
+                    var state = raw
+                        ? toRawState(rows[0], rows[1], rows[2])
+                        : toState(rows[0], rows[1], rows[2]);
                     var change;
+                    var nextState;
                     try {
                         change = mutator(state, rows[3]) || {};
+                        nextState = change.state || state;
                     } catch (error) {
                         // 业务规则拒绝。此刻一个字节都还没写，明确中止事务，
                         // 顺手把 done 的 rejection 接掉，避免"未处理的拒绝"。
@@ -375,21 +449,27 @@
 
                     // 整表写回：候选项在几十条量级，全量写比逐条 diff 更不容易
                     // 出错，也和 store.js「纯函数改完再整份写回」是一个意思。
-                    choicesStore.clear();
-                    historyStore.clear();
-                    state.choices.forEach(function(choice) {
-                        choicesStore.put(toStoredChoice(choice));
-                    });
-                    state.history.forEach(function(record) {
-                        historyStore.put(toStoredHistory(record));
-                    });
-                    metadataStore.put({ key: META_KEY, value: state.meta });
+                    try {
+                        choicesStore.clear();
+                        historyStore.clear();
+                        nextState.choices.forEach(function(choice) {
+                            choicesStore.put(toStoredChoice(choice));
+                        });
+                        nextState.history.forEach(function(record) {
+                            historyStore.put(toStoredHistory(record));
+                        });
+                        metadataStore.put({ key: META_KEY, value: nextState.meta });
 
-                    if (change.snapshot) {
-                        // 快照和破坏性改动在同一个事务里：快照写不进去，
-                        // 删除也一起回滚（不能"先删了再说，备份下次注意"）。
-                        snapshotsStore.put(change.snapshot);
-                        pruneSnapshots(snapshotsStore, rows[3]);
+                        if (change.snapshot) {
+                            // 快照和破坏性改动在同一个事务里：快照写不进去，
+                            // 删除或修改也一起回滚（不能"先删了再说，备份下次注意"）。
+                            snapshotsStore.put(change.snapshot);
+                            pruneSnapshots(snapshotsStore, rows[3]);
+                        }
+                    } catch (error) {
+                        done.catch(noop);
+                        transaction.abort();
+                        throw error;
                     }
 
                     return done.then(function() {
@@ -401,28 +481,19 @@
             });
         }
 
-        /*
-         * 快照裁剪：只保留最近 SNAPSHOT_LIMIT 份。
-         *
-         * 本事务又写了一份新快照（createdAt 是刚取的，一定最新），所以旧的
-         * 只保留 SNAPSHOT_LIMIT - 1 份。排序用 createdAt，同毫秒时用自增 id
-         * 兜底——只按 createdAt 排会在同一毫秒里退化成"任意顺序"。
-         */
-        function pruneSnapshots(snapshotsStore, existing, keepFromExisting) {
-            var limit = typeof keepFromExisting === "number"
-                ? keepFromExisting
-                : AppStore.SNAPSHOT_LIMIT - 1;
-            if (existing.length <= limit) {
-                return;
+        function writeRename(options, mutate) {
+            if (options?.updateHistory !== true) {
+                return readWrite(state => ({ result: mutate(state) }));
             }
-            existing.slice().sort(function(left, right) {
-                if (left.createdAt !== right.createdAt) {
-                    return left.createdAt < right.createdAt ? 1 : -1;
-                }
-                return right.id - left.id;
-            }).slice(limit).forEach(function(item) {
-                snapshotsStore.delete(item.id);
-            });
+            return readWrite(raw => {
+                AppStore.assertStateIntegrity(raw);
+                const state = AppStore.normalizeState(raw);
+                const result = mutate(state);
+                if (!result.updatedHistoryCount) return { state, result };
+                const snapshot = AppStore.buildSnapshot(raw);
+                result.snapshot = snapshot.createdAt;
+                return { state, result, snapshot };
+            }, { raw: true });
         }
 
         return {
@@ -467,9 +538,75 @@
                 });
             },
 
-            renameShop: (id, name) => readWrite(state => ({ result: AppStore.renameShop(state, id, name) })),
-            saveDish: (shop, id, data) => readWrite(state => ({ result: AppStore.saveDish(state, shop, id, data) })),
+            renameShop: (id, name, options) => writeRename(options, state => AppStore.renameShop(state, id, name, options)),
+            saveDish: (shop, id, data, options) => writeRename(options, state => AppStore.saveDish(state, shop, id, data, options)),
             deleteDish: (shop, id) => readWrite(state => ({ result: AppStore.deleteDish(state, shop, id) })),
+
+            validateStateIntegrity: function() {
+                return readOnly(function(rawState) {
+                    return AppStore.validateStateIntegrity(rawState);
+                }, { raw: true });
+            },
+
+            setChoiceArchived: function(id, archived) {
+                return readWrite(function(state) {
+                    return { result: AppStore.setChoiceArchived(state, id, archived) };
+                });
+            },
+
+            setDishArchived: function(shopId, dishId, archived) {
+                return readWrite(function(state) {
+                    return { result: AppStore.setDishArchived(state, shopId, dishId, archived) };
+                });
+            },
+
+            updateShopMeta: function(id, patch) {
+                return readWrite(function(state) {
+                    return { result: AppStore.updateShopMeta(state, id, patch) };
+                });
+            },
+
+            // 合并门店：单事务内先取未修改原始快照 -> 校验原始完整性 -> 合并 -> 再校验 -> 原子写回。
+            mergeShops: function(sourceId, targetId, options) {
+                return readWrite(function(rawState) {
+                    var snapshot = AppStore.buildSnapshot({
+                        choices: rawState.choices,
+                        history: rawState.history,
+                        meta: rawState.meta || AppStore.createMeta()
+                    });
+                    AppStore.assertStateIntegrity(rawState);
+                    var workingState = AppStore.normalizeState(rawState);
+                    var outcome = AppStore.mergeShops(workingState, sourceId, targetId, options);
+                    AppStore.assertStateIntegrity(workingState);
+                    outcome.snapshot = snapshot.createdAt;
+                    return {
+                        state: workingState,
+                        snapshot: snapshot,
+                        result: outcome
+                    };
+                }, { raw: true });
+            },
+
+            // 拆店：单事务内先取未修改原始快照 -> 校验原始完整性 -> 拆分 -> 再校验 -> 原子写回。
+            splitShop: function(sourceId, spec) {
+                return readWrite(function(rawState) {
+                    var snapshot = AppStore.buildSnapshot({
+                        choices: rawState.choices,
+                        history: rawState.history,
+                        meta: rawState.meta || AppStore.createMeta()
+                    });
+                    AppStore.assertStateIntegrity(rawState);
+                    var workingState = AppStore.normalizeState(rawState);
+                    var outcome = AppStore.splitShop(workingState, sourceId, spec);
+                    AppStore.assertStateIntegrity(workingState);
+                    outcome.snapshot = snapshot.createdAt;
+                    return {
+                        state: workingState,
+                        snapshot: snapshot,
+                        result: outcome
+                    };
+                }, { raw: true });
+            },
 
             addChoice: function(choiceName) {
                 return readWrite(function(state) {
@@ -495,15 +632,21 @@
                 });
             },
 
-            addHistory: function(food) {
+            recordVisit: function(visit) {
                 return readWrite(function(state) {
-                    return { result: AppStore.addHistory(state, food) };
+                    return { result: AppStore.recordVisit(state, visit) };
                 });
             },
 
-            updateHistory: function(recordId, food, selectedAt) {
+            addHistory: function(food, shopId) {
                 return readWrite(function(state) {
-                    return { result: AppStore.updateHistory(state, recordId, food, selectedAt) };
+                    return { result: AppStore.addHistory(state, food, shopId) };
+                });
+            },
+
+            updateHistory: function(recordId, food, selectedAt, shopId, names) {
+                return readWrite(function(state) {
+                    return { result: AppStore.updateHistory(state, recordId, food, selectedAt, shopId, names) };
                 });
             },
 
@@ -597,14 +740,29 @@
     function toStoredChoice(choice) {
         return {
             id: choice.id,
-            dishes: choice.dishes,
             name: choice.name,
             // 唯一索引的键在写入时算好存进记录：读回时不再依赖字典版本，
             // 而且索引本身就能拦住并发添加的同名候选项。
             nameKey: AppStore.foldedKey(choice.name),
             position: choice.position,
+            kind: choice.kind,
+            parentId: choice.parentId,
+            brand: choice.brand,
+            archived: Boolean(choice.archived),
+            dishes: choice.dishes.map(function(dish) {
+                return {
+                    id: dish.id,
+                    name: dish.name,
+                    rating: dish.rating,
+                    comment: typeof dish.comment === "string" ? dish.comment : "",
+                    archived: Boolean(dish.archived)
+                };
+            }),
             aliases: choice.aliases.map(function(item) {
                 return { id: item.id, alias: item.alias };
+            }),
+            locations: choice.locations.map(function(item) {
+                return { id: item.id, location: item.location };
             }),
             tags: choice.tags.map(function(item) {
                 return { id: item.id, tag: item.tag };
@@ -615,10 +773,15 @@
     function fromStoredChoice(record) {
         return {
             id: record.id,
-            dishes: record.dishes || [],
             name: record.name,
             position: record.position,
+            kind: record.kind,
+            parentId: record.parentId,
+            brand: record.brand,
+            archived: record.archived,
+            dishes: record.dishes || [],
             aliases: record.aliases || [],
+            locations: record.locations,
             tags: record.tags || []
         };
     }
@@ -627,6 +790,11 @@
         return {
             id: record.id,
             shopId: record.shopId,
+            spotNameSnapshot: record.spotNameSnapshot,
+            items: Array.isArray(record.items)
+                ? record.items.map(function(item) { return { dishId: item.dishId, name: item.name }; })
+                : [],
+            note: typeof record.note === "string" ? record.note : "",
             food: record.food,
             selectedAt: record.selectedAt,
             seq: record.seq
@@ -637,6 +805,9 @@
         return {
             id: record.id,
             shopId: record.shopId,
+            spotNameSnapshot: record.spotNameSnapshot,
+            items: record.items,
+            note: record.note,
             food: record.food,
             selectedAt: record.selectedAt,
             seq: record.seq

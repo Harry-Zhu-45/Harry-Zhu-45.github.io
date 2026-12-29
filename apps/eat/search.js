@@ -1,10 +1,10 @@
 "use strict";
 
 /*
- * 候选项搜索的纯函数实现：名字、别名、标签三类字段一起匹配。
+ * 候选项搜索的纯函数实现：名字、别名、地点、标签、菜品五类字段一起匹配。
  *
  * 单独成文件有两个原因：
- * 1. 别名和标签是用户数据（存在 SQLite 里），词典是应用数据（写在下面）；
+ * 1. 别名、地点和标签是用户数据，词典是应用数据（写在下面）；
  *    两者混在渲染代码里会让人分不清该改哪一边。
  * 2. 纯函数可以用 node 直接跑断言（tests/test_search.js）——浏览器之外的
  *    回归测试是这个项目唯一能自动验证前端行为的方式。
@@ -43,8 +43,19 @@
     var FIELD_WEIGHTS = {
         name: { tier: 3000, exact: 1000, substring: 500, compact: 400, primary: 100, alternate: 60 },
         alias: { tier: 2000, exact: 800, substring: 450, compact: 380, primary: 90, alternate: 55 },
+        brand: { tier: 1800, exact: 780, substring: 440, compact: 375, primary: 88, alternate: 53 },
         dish: { tier: 1500, exact: 750, substring: 430, compact: 370, primary: 85, alternate: 52 },
+        kind: { tier: 1000, exact: 700, substring: 420, compact: 360, primary: 80, alternate: 50 },
+        location: { tier: 1000, exact: 700, substring: 420, compact: 360, primary: 80, alternate: 50 },
         tag: { tier: 1000, exact: 700, substring: 420, compact: 360, primary: 80, alternate: 50 }
+    };
+
+    var KIND_LABELS = {
+        shop: "门店",
+        canteen: "食堂",
+        stall: "档口",
+        convenience: "便利店",
+        meal_prep: "代餐"
     };
 
     function normalizeSearchText(value) {
@@ -113,14 +124,32 @@
                 fields.push({ kind: "alias", text: text });
             }
         });
+        if (typeof choice.brand === "string" && choice.brand.trim()) {
+            var brandText = normalizeSearchText(choice.brand);
+            if (brandText) {
+                fields.push({ kind: "brand", text: brandText });
+            }
+        }
+        if (typeof choice.kind === "string" && Object.prototype.hasOwnProperty.call(KIND_LABELS, choice.kind)) {
+            fields.push({ kind: "kind", text: normalizeSearchText(KIND_LABELS[choice.kind]) });
+        }
         metaList(choice.tags).forEach(function(item) {
             var text = normalizeSearchText(metaText(item, "tag"));
             if (text) {
                 fields.push({ kind: "tag", text: text });
             }
         });
+        metaList(choice.locations).forEach(function(item) {
+            var text = normalizeSearchText(metaText(item, "location"));
+            if (text) {
+                fields.push({ kind: "location", text: text });
+            }
+        });
         metaList(choice.dishes).forEach(function(dish) {
-            fields.push({ kind: "dish", text: normalizeSearchText(dish.name) });
+            var text = normalizeSearchText(metaText(dish, "name"));
+            if (text) {
+                fields.push({ kind: "dish", text: text });
+            }
         });
         return fields;
     }

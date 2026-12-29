@@ -1,16 +1,25 @@
 "use strict";
 
 /*
- * PWA 版的 AppApi：和 api.js 是同一份契约（15 个方法、同样的返回形状、
- * 同样的错误文案），但数据全部来自本机 IndexedDB，不发一个网络请求。
+ * PWA 版的 AppApi：和 api.js 共享基础契约，并扩展本地店铺、菜品、归档、
+ * 完整性校验、合并与拆店接口；数据全部来自本机 IndexedDB，不发一个网络请求。
  *
- * 契约必须一致，因为 index.js 只认 AppApi 这一层：
+ * 基础及 Phase 2 契约：
  *   initialize() -> 状态 + migrationWarning
  *   addChoice(name) -> {choice}
- *   addChoiceAlias/addChoiceTag(choiceId, value) -> {alias}/{tag}
- *   deleteChoiceAlias/deleteChoiceTag(choiceId, metaId) -> {deleted: true}
- *   addHistory(food) -> {record}
- *   updateHistory(id, food, selectedAt) -> {record}
+ *   deleteChoice(id) -> {deleted: true}
+ *   setChoiceArchived(id, archived) -> {choice}
+ *   setDishArchived(shopId, dishId, archived) -> {shopId, dish}
+ *   updateShopMeta(id, patch) -> {choice}
+ *   renameShop(id, name, options?) / saveDish(shopId, dishId, data, options?)
+ *   options.updateHistory 或拆店 spec.updateHistory 为 true 时同步关联且同名的快照。
+ *   mergeShops(sourceId, targetId, options?) -> {target, report, snapshot}
+ *   splitShop(sourceId, spec) -> {source, created, report, snapshot}
+ *   validateStateIntegrity() -> {valid, issues}
+ *   addChoiceAlias/addChoiceLocation/addChoiceTag(choiceId, value) -> {alias}/{location}/{tag}
+ *   deleteChoiceAlias/deleteChoiceLocation/deleteChoiceTag(choiceId, metaId) -> {deleted: true}
+ *   addHistory(food, shopId) -> {record}
+ *   updateHistory(id, food, selectedAt, shopId, names?) -> {record}
  *   deleteHistory(id) -> {deleted: true}
  *   clearHistory() -> {snapshot}
  *   previewImport(file) -> {payload, preview}
@@ -53,7 +62,7 @@
 
     /*
      * 一条前端依赖的行为：index.js 的 runAction 会把 error.message 原样显示，
-     * 所以这里只做"包装"不做"改写"——业务拒绝（重复的食物、超出编辑窗口）
+     * 所以这里只做"包装"不做"改写"——业务拒绝（重复的食物、未来时间）
      * 必须原句透出。
      */
     function rethrow(error) {
@@ -124,6 +133,22 @@
             }
         }
 
+        async function addChoiceLocation(choiceId, location) {
+            try {
+                return await database.addChoiceMeta("locations", choiceId, location);
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
+        async function deleteChoiceLocation(choiceId, locationId) {
+            try {
+                return await database.deleteChoiceMeta("locations", choiceId, locationId);
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
         async function addChoiceTag(choiceId, tag) {
             try {
                 return await database.addChoiceMeta("tags", choiceId, tag);
@@ -140,17 +165,25 @@
             }
         }
 
-        async function addHistory(food) {
+        async function recordVisit(visit) {
             try {
-                return await database.addHistory(food);
+                return await database.recordVisit(visit);
             } catch (error) {
                 rethrow(error);
             }
         }
 
-        async function updateHistory(id, food, selectedAt) {
+        async function addHistory(food, shopId) {
             try {
-                return await database.updateHistory(id, food, selectedAt);
+                return await database.addHistory(food, shopId);
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
+        async function updateHistory(id, food, selectedAt, shopId, names) {
+            try {
+                return await database.updateHistory(id, food, selectedAt, shopId, names);
             } catch (error) {
                 rethrow(error);
             }
@@ -229,10 +262,64 @@
             return value < 10 ? "0" + value : String(value);
         }
 
+        async function validateStateIntegrity() {
+            try {
+                return await database.validateStateIntegrity();
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
+        async function setChoiceArchived(id, archived) {
+            try {
+                return await database.setChoiceArchived(id, archived);
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
+        async function setDishArchived(shopId, dishId, archived) {
+            try {
+                return await database.setDishArchived(shopId, dishId, archived);
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
+        async function updateShopMeta(id, patch) {
+            try {
+                return await database.updateShopMeta(id, patch);
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
+        async function mergeShops(sourceId, targetId, options) {
+            try {
+                return await database.mergeShops(sourceId, targetId, options);
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
+        async function splitShop(sourceId, spec) {
+            try {
+                return await database.splitShop(sourceId, spec);
+            } catch (error) {
+                rethrow(error);
+            }
+        }
+
         return {
             saveDish: database.saveDish,
             deleteDish: database.deleteDish,
             renameShop: database.renameShop,
+            validateStateIntegrity: validateStateIntegrity,
+            setChoiceArchived: setChoiceArchived,
+            setDishArchived: setDishArchived,
+            updateShopMeta: updateShopMeta,
+            mergeShops: mergeShops,
+            splitShop: splitShop,
             listSnapshots: database.listSnapshots,
             restoreSnapshot: database.restoreSnapshot,
             initialize: initialize,
@@ -241,9 +328,12 @@
             deleteChoice: deleteChoice,
             addChoiceAlias: addChoiceAlias,
             deleteChoiceAlias: deleteChoiceAlias,
+            addChoiceLocation: addChoiceLocation,
+            deleteChoiceLocation: deleteChoiceLocation,
             addChoiceTag: addChoiceTag,
             deleteChoiceTag: deleteChoiceTag,
             addHistory: addHistory,
+            recordVisit: recordVisit,
             updateHistory: updateHistory,
             deleteHistory: deleteHistory,
             clearHistory: clearHistory,

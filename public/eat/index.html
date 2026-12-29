@@ -37,6 +37,15 @@
                         <div id="form-error" class="form-error" role="alert" aria-live="polite"></div>
                         <h2 id="food-choice" aria-live="polite">今天吃什么？</h2>
                         <p id="recommendations"></p>
+                        <div id="random-filters" class="facet-bar random-facet-bar" role="group" aria-label="随机选店范围">
+                            <select id="random-location" aria-label="随机地点筛选"></select>
+                            <select id="random-kind" aria-label="随机类型筛选"></select>
+                            <select id="random-tag" aria-label="随机标签筛选"></select>
+                            <label class="facet-toggle">
+                                <input id="random-dedupe-brand" type="checkbox" checked>
+                                <span>按品牌去重</span>
+                            </label>
+                        </div>
                         <div class="actions">
                             <button id="random-choice-btn" class="primary" type="button">随机选一家</button>
                             <div id="selection-actions" hidden>
@@ -48,7 +57,7 @@
                     </div>
                     <div class="panel">
                         <label for="food-search-input">找店 / 找菜</label>
-                        <input id="food-search-input" type="search" maxlength="40" placeholder="搜索店铺、标签或菜品">
+                        <input id="food-search-input" type="search" maxlength="40" placeholder="搜索店铺、地点、标签或菜品">
                         <ul id="food-search-results" class="search-results"></ul>
                         <div id="recent-block"><h3>最近吃过</h3><ul id="recent"></ul></div>
                     </div>
@@ -69,11 +78,23 @@
                             <div id="choice-form-error" role="alert"></div>
                         </div>
                         <label class="visually-hidden" for="choice-filter-input">筛选店铺</label>
-                        <input id="choice-filter-input" type="search" maxlength="40" placeholder="搜索店铺、标签或菜品">
+                        <input id="choice-filter-input" type="search" maxlength="40" placeholder="搜索店铺、地点、标签或菜品">
                         <div id="shop-filters" class="tabs">
                             <button data-value="all" aria-pressed="true">全部</button>
                             <button data-value="rated">有评价</button>
                             <button data-value="empty">未记录</button>
+                            <button data-value="archived">已归档</button>
+                        </div>
+                        <div id="shop-facet-filters" class="facet-bar" role="group" aria-label="店铺多维筛选">
+                            <select id="filter-kind" aria-label="按类型筛选"></select>
+                            <select id="filter-location" aria-label="按地点筛选"></select>
+                            <select id="filter-brand" aria-label="按品牌筛选"></select>
+                            <select id="filter-tag" aria-label="按标签筛选"></select>
+                            <label class="facet-toggle">
+                                <input id="group-by-brand" type="checkbox">
+                                <span>按品牌合并</span>
+                            </label>
+                            <button id="clear-shop-facets" type="button" class="facet-clear" hidden>清除筛选</button>
                         </div>
                         <p id="choice-filter-note" aria-live="polite"></p>
                         <ul id="display-food-choice" class="foodlist"></ul>
@@ -81,8 +102,10 @@
                     <div class="panel detail" id="detail" hidden>
                         <button class="link" id="shop-back">‹ 返回</button>
                         <ul id="shop-editor"></ul>
+                        <div id="shop-meta-section" class="shop-meta-section"></div>
                         <p id="shop-visits"></p>
                         <button id="record-shop" class="primary">记录一次用餐</button>
+                        <div id="shop-children-section" class="shop-children-section" hidden></div>
                         <div class="row">
                             <h3>菜品记录</h3>
                             <button id="new-dish">＋ 添加菜品</button>
@@ -90,7 +113,10 @@
                         <div id="dish-filters" class="tabs">
                             <button data-value="all">全部</button>
                             <button data-value="good">好吃</button>
+                            <button data-value="neutral">一般</button>
                             <button data-value="bad">不好吃</button>
+                            <button data-value="unrated">未评价</button>
+                            <button data-value="archived">已归档</button>
                         </div>
                         <ul id="dishes"></ul>
                     </div>
@@ -105,7 +131,7 @@
                     <div class="history-header">
                         <h2>历史记录</h2>
                     </div>
-                    <p class="view-note">最近五天（含今天）的记录可以编辑或删除，食物和时间都能改；更早的记录仅供查看。</p>
+                    <p class="view-note">历史记录可以随时编辑或删除，食物和时间都能改（时间不能晚于现在）。</p>
                     <div id="history-filters" class="history-filters" role="group" aria-label="历史记录显示范围">
                         <button class="history-filter active" type="button" data-days="7" aria-pressed="true">近 7 天</button>
                         <button class="history-filter" type="button" data-days="30" aria-pressed="false">近 30 天</button>
@@ -121,7 +147,7 @@
                     <h2>统计</h2>
                     <div class="statistics-cards">
                         <div><strong id="total-count">0</strong><span>确认次数</span></div>
-                        <div><strong id="unique-count">0</strong><span>店铺数量</span></div>
+                        <div><strong id="unique-count">0</strong><span>去重项数</span></div>
                     </div>
                     <h3>店铺排行</h3>
                     <div id="ranking-filters" class="ranking-filters" role="group" aria-label="排行显示范围">
@@ -168,22 +194,134 @@
             <form id="dish-form">
                 <h2 id="dish-title">添加菜品</h2>
                 <label for="dish-name">菜品名称</label>
-                <input id="dish-name" required maxlength="40" autofocus>
+                <input id="dish-name" required autofocus>
+                <div id="dish-sync"></div>
                 <fieldset>
                     <legend>评价</legend>
                     <label class="good"><input type="radio" name="rating" value="good" required> 好吃</label>
+                    <label class="neutral"><input type="radio" name="rating" value="neutral"> 一般</label>
                     <label class="bad"><input type="radio" name="rating" value="bad"> 不好吃</label>
+                    <label class="unrated"><input type="radio" name="rating" value="unrated"> 未评价</label>
                 </fieldset>
+                <p id="dish-archived-note" class="view-note" hidden>当前已归档，不会出现在用餐选择器中。</p>
                 <label for="comment">简短评价（选填）</label>
                 <textarea id="comment" rows="4" placeholder="口味、分量，或下次点单时要注意的事"></textarea>
                 <p id="counter"></p>
                 <div id="dish-error" role="alert"></div>
                 <div class="actions">
                     <button class="danger" type="button" id="delete-dish">删除</button>
+                    <button type="button" id="archive-dish" hidden>归档</button>
                     <button type="button" id="cancel-dish">取消</button>
                     <button class="primary" id="save-dish">保存</button>
                 </div>
             </form>
+        </dialog>
+        <dialog id="meal-dialog" aria-labelledby="meal-title">
+            <h2 id="meal-title">记录一次用餐</h2>
+            <p id="meal-shop"></p>
+            <p class="view-note">不选菜品即只记餐厅。可选择多道菜品，或添加不进入菜单的临时菜品。</p>
+            <div id="meal-options" class="meal-options"></div>
+            <div id="meal-temporary-list" class="meal-options"></div>
+            <label for="meal-temporary">临时菜品</label>
+            <div class="actions">
+                <input id="meal-temporary" type="text" placeholder="输入临时菜名">
+                <button type="button" id="add-meal-temporary">添加</button>
+            </div>
+            <label for="meal-note">用餐备注（200 字以内）</label>
+            <textarea id="meal-note" rows="2"></textarea>
+            <div id="meal-error" role="alert"></div>
+            <div class="actions">
+                <button type="button" id="cancel-meal">取消</button>
+                <button type="button" id="save-meal" class="primary">记录用餐</button>
+            </div>
+        </dialog>
+        <dialog id="shop-meta-dialog" aria-labelledby="shop-meta-title">
+            <form id="shop-meta-form">
+                <h2 id="shop-meta-title">编辑店铺属性</h2>
+                <p id="shop-meta-shop" class="view-note"></p>
+                <label for="shop-meta-kind">类型</label>
+                <select id="shop-meta-kind">
+                    <option value="shop">门店</option>
+                    <option value="canteen">食堂</option>
+                    <option value="stall">档口</option>
+                    <option value="convenience">便利店</option>
+                    <option value="meal_prep">代餐</option>
+                </select>
+                <label for="shop-meta-parent">所属食堂 / 父级</label>
+                <select id="shop-meta-parent"></select>
+                <label for="shop-meta-brand">品牌（选填）</label>
+                <input id="shop-meta-brand" type="text" list="brand-suggestions" placeholder="留空则不设置品牌">
+                <datalist id="brand-suggestions"></datalist>
+                <div id="shop-meta-error" role="alert"></div>
+                <div class="actions">
+                    <button type="button" id="cancel-shop-meta">取消</button>
+                    <button type="submit" id="save-shop-meta" class="primary">保存属性</button>
+                </div>
+            </form>
+        </dialog>
+        <dialog id="merge-dialog" class="dialog-wide" aria-labelledby="merge-title">
+            <h2 id="merge-title">合并门店</h2>
+            <p id="merge-source" class="view-note"></p>
+            <label for="merge-target">合并到目标店铺</label>
+            <select id="merge-target"></select>
+            <label id="merge-sync-label" class="sync-option" hidden>
+                <input id="merge-sync-history" type="checkbox">
+                <span id="merge-sync-text"></span>
+            </label>
+            <div id="merge-preview" class="preview-box" aria-live="polite"></div>
+            <p class="view-note">合并前会自动保存 1 份本地快照（最多保留最近 10 份），可在「设置 → 本地快照」恢复。</p>
+            <div id="merge-error" role="alert"></div>
+            <div class="actions">
+                <button type="button" id="cancel-merge">取消</button>
+                <button type="button" id="confirm-merge" class="primary">确认合并</button>
+            </div>
+        </dialog>
+        <dialog id="split-dialog" class="dialog-wide" aria-labelledby="split-title">
+            <h2 id="split-title">拆分新店</h2>
+            <p id="split-source" class="view-note"></p>
+            <label for="split-name">新店名称</label>
+            <input id="split-name" type="text" placeholder="输入新店或档口名称">
+            <label for="split-kind">新店类型</label>
+            <select id="split-kind">
+                <option value="shop">门店</option>
+                <option value="canteen">食堂</option>
+                <option value="stall">档口</option>
+                <option value="convenience">便利店</option>
+                <option value="meal_prep">代餐</option>
+            </select>
+            <label for="split-parent">所属食堂 / 父级</label>
+            <select id="split-parent"></select>
+            <label for="split-brand">品牌（选填）</label>
+            <input id="split-brand" type="text" list="brand-suggestions" placeholder="留空则不设置品牌">
+            <label class="sync-option">
+                <input id="split-archived" type="checkbox">
+                <span>创建后直接归档</span>
+            </label>
+            <div id="split-locations-block">
+                <label>迁出地点（勾选带到新店，可同时从源店移除）</label>
+                <div id="split-locations" class="checklist"></div>
+            </div>
+            <label for="split-extra-aliases">额外别名（选填，用逗号或顿号分隔）</label>
+            <input id="split-extra-aliases" type="text" placeholder="如：旧称、缩写">
+            <label for="split-extra-locations">额外地点（选填，用逗号或顿号分隔）</label>
+            <input id="split-extra-locations" type="text" placeholder="如：梅园、桂园">
+            <label for="split-extra-tags">额外标签（选填，用逗号或顿号分隔）</label>
+            <input id="split-extra-tags" type="text" placeholder="如：快餐、面食">
+            <label>迁出菜品（勾选移至新店）</label>
+            <div id="split-dishes" class="checklist"></div>
+            <label>迁出历史（勾选移至新店）</label>
+            <div id="split-history" class="checklist"></div>
+            <label id="split-sync-label" class="sync-option" hidden>
+                <input id="split-sync-history" type="checkbox">
+                <span id="split-sync-text"></span>
+            </label>
+            <div id="split-preview" class="preview-box" aria-live="polite"></div>
+            <p class="view-note">拆分前会自动保存 1 份本地快照（最多保留最近 10 份），可在「设置 → 本地快照」恢复。</p>
+            <div id="split-error" role="alert"></div>
+            <div class="actions">
+                <button type="button" id="cancel-split">取消</button>
+                <button type="button" id="confirm-split" class="primary">确认拆分</button>
+            </div>
         </dialog>
         <script src="search.js"></script>
         <script src="casefold.js"></script>

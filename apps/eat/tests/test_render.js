@@ -5,9 +5,9 @@
  *
  * 用极简 DOM 桩把 index.js 真正执行一遍，断言：
  * - 启动渲染不抛异常（抓「函数名写错 / 字段名拼错 / 取到 null」这类只有打开页面才会炸的问题）
- * - 店铺默认折叠：卡片上只有名字、只读的别名/标签预览和一个「编辑」按钮，没有输入框
- * - 「编辑」原地展开/收起两个输入框，可同时展开多张，加别名后不会自己收起来
- * - 列表内筛选按名字/别名/标签生效，筛选词和展开状态都扛得住整表重渲染
+ * - 店铺默认折叠：卡片上只有名字、只读的别名/地点/标签预览和一个「编辑」按钮，没有输入框
+ * - 「编辑」原地展开/收起三个输入框，可同时展开多张，加别名后不会自己收起来
+ * - 列表内筛选按名字/别名/地点/标签生效，筛选词和展开状态都扛得住整表重渲染
  * - 没提交的输入内容（草稿）不会因为筛选或在别处提交而被抹掉；提交成功清掉、失败留着
  * - 展开态和草稿按 `id|名字` 索引，整表被换掉时不会带到新店铺上
  * - focusMeta 是"一次性焦点请求"，刷新失败后不会在下一次重渲染时抢走光标
@@ -75,6 +75,19 @@ class FakeElement {
         this.focused = false;
         this.files = null;
         this.scrolledIntoView = false;
+        this.open = false;
+    }
+
+    showModal() {
+        this.open = true;
+    }
+
+    close() {
+        this.open = false;
+    }
+
+    setCustomValidity(message) {
+        this.customValidity = String(message || "");
     }
 
     appendChild(child) {
@@ -218,14 +231,23 @@ const IDS = [
     "food-ranking", "trend-summary", "export-data-btn", "import-file-input",
     "import-data-btn", "import-preview", "import-summary", "merge-import-btn",
     "replace-import-btn",
-    "history-filters", "history-note", "history-more", "history-more-btn"
+    "history-filters", "history-note", "history-more", "history-more-btn",
+    "meal-dialog", "meal-title", "meal-shop", "meal-options", "cancel-meal",
+    "save-meal", "meal-temporary", "meal-note", "meal-error", "meal-temporary-list", "add-meal-temporary"
 ];
 
 const CHOICES = [
-    { id: 9, name: "肯德基", aliases: [{ id: 1, alias: "KFC" }], tags: [{ id: 1, tag: "快餐" }] },
-    { id: 10, name: "麦当劳", aliases: [{ id: 2, alias: "McDonalds" }], tags: [{ id: 2, tag: "快餐" }] },
-    { id: 11, name: "米饭", aliases: [], tags: [] },
-    { id: 12, name: "重庆小面", aliases: [], tags: [{ id: 3, tag: "面" }] }
+    {
+        id: 9, name: "肯德基", aliases: [{ id: 1, alias: "KFC" }],
+        locations: [{ id: 1, location: "梅园" }], tags: [{ id: 1, tag: "快餐" }],
+        dishes: [
+            { id: 1, name: "香辣鸡腿堡", rating: "good", comment: "脆" },
+            { id: 2, name: "原味鸡", rating: "bad", comment: "柴" }
+        ]
+    },
+    { id: 10, name: "麦当劳", aliases: [{ id: 2, alias: "McDonalds" }], locations: [], tags: [{ id: 2, tag: "快餐" }], dishes: [] },
+    { id: 11, name: "米饭", aliases: [], locations: [], tags: [], dishes: [] },
+    { id: 12, name: "重庆小面", aliases: [], locations: [], tags: [{ id: 3, tag: "面" }], dishes: [] }
 ];
 
 const RECENT_WITH_MILLIS = new Date();
@@ -235,11 +257,11 @@ const STATE = {
     choices: CHOICES,
     history: [
         {
-            id: "h1", food: "肯德基", selectedAt: RECENT_WITH_MILLIS.toISOString(),
+            id: "h1", shopId: 9, food: "肯德基", selectedAt: RECENT_WITH_MILLIS.toISOString(),
             editable: true, deletable: true
         },
         {
-            id: "h2", food: "米饭", selectedAt: new Date(Date.now() - 6 * 86400000).toISOString(),
+            id: "h2", shopId: 11, food: "米饭", selectedAt: new Date(Date.now() - 6 * 86400000).toISOString(),
             editable: false, deletable: false
         }
     ]
@@ -249,10 +271,12 @@ function createHarness(options) {
     const config = options || {};
     const elements = new Map();
     const historyUpdates = [];
+    const historyAdds = [];
     const baseState = config.state || STATE;
     let current = JSON.parse(JSON.stringify(baseState));
     let nextMetaId = 100;
     let nextChoiceId = 500;
+    let nextHistoryId = 1;
     const snapshot = () => JSON.parse(JSON.stringify(current));
     const findChoice = (choiceId) => current.choices.find((choice) => choice.id === choiceId);
 
@@ -312,10 +336,24 @@ function createHarness(options) {
     const unusedApi = (name) => () => {
         throw new Error("渲染阶段不该调用 AppApi." + name);
     };
+    const AppStore = require("../pwa/store.js");
     const sandbox = {
         document,
+        history: {
+            state: null,
+            replaceState(nextState, _title, url) {
+                this.state = nextState;
+                if (url) sandbox.window.location.hash = url;
+            },
+            pushState(nextState, _title, url) {
+                this.state = nextState;
+                if (url) sandbox.window.location.hash = url;
+            },
+            back() {}
+        },
         window: { confirm: () => true, addEventListener() {}, location: {hash:""} },
         AppSearch,
+        AppStore,
         AppApi: {
             initialize: async () => snapshot(),
             getState: async () => {
@@ -325,7 +363,7 @@ function createHarness(options) {
                 return snapshot();
             },
             addChoice: async (name) => {
-                const record = { id: nextChoiceId, name: name, aliases: [], tags: [] };
+                const record = { id: nextChoiceId, name: name, aliases: [], locations: [], tags: [], dishes: [] };
                 nextChoiceId += 1;
                 current.choices.push(record);
                 return { choice: record };
@@ -348,6 +386,23 @@ function createHarness(options) {
                 choice.aliases = choice.aliases.filter((item) => item.id !== aliasId);
                 return { deleted: true };
             },
+            addChoiceLocation: async (choiceId, location) => {
+                if (config.failLocationMutation) {
+                    throw new Error("添加失败");
+                }
+                const record = { id: nextMetaId, location: location };
+                nextMetaId += 1;
+                findChoice(choiceId).locations.push(record);
+                return { location: record };
+            },
+            deleteChoiceLocation: async (choiceId, locationId) => {
+                if (config.failLocationMutation) {
+                    throw new Error("删除失败");
+                }
+                const choice = findChoice(choiceId);
+                choice.locations = choice.locations.filter((item) => item.id !== locationId);
+                return { deleted: true };
+            },
             addChoiceTag: async (choiceId, tag) => {
                 if (config.failAliasMutation) {
                     throw new Error("添加失败");
@@ -365,13 +420,44 @@ function createHarness(options) {
                 choice.tags = choice.tags.filter((item) => item.id !== tagId);
                 return { deleted: true };
             },
-            addHistory: unusedApi("addHistory"),
-            updateHistory: async (id, food, selectedAt) => {
+            recordVisit: async function(visit) {
+                const shop = findChoice(visit.shopId);
+                const result = await this.addHistory(visit.items[0]?.name || shop.name, shop.id);
+                Object.assign(result.record, {items: JSON.parse(JSON.stringify(visit.items)), note: visit.note, spotNameSnapshot: shop.name});
+                return result;
+            },
+            addHistory: async (food, shopId) => {
+                const inferredShopId = shopId === undefined
+                    ? (current.choices.find((shop) => shop.name === food) || {}).id
+                    : shopId;
+                const record = {
+                    id: "new-h" + nextHistoryId,
+                    shopId: inferredShopId,
+                    food: food,
+                    selectedAt: new Date().toISOString(),
+                    editable: true,
+                    deletable: true
+                };
+                nextHistoryId += 1;
+                historyAdds.push({ food: food, shopId: shopId });
+                current.history.unshift(record);
+                return { record: record };
+            },
+            updateHistory: async (id, food, selectedAt, shopId) => {
                 if (config.failHistoryUpdate) {
                     throw new Error("更新失败");
                 }
-                historyUpdates.push({ id: id, food: food, selectedAt: selectedAt });
+                historyUpdates.push({ id: id, food: food, selectedAt: selectedAt, shopId: shopId });
                 const record = current.history.find((item) => item.id === id);
+                const previousFood = record.food;
+                if (shopId !== undefined) {
+                    record.shopId = shopId;
+                } else if (previousFood !== food) {
+                    // 对齐 store.updateHistory：省略 shopId 且改了食物名时按店名重新推断，
+                    // 菜名通常匹配不到任何店铺，记录就会从店铺上掉下来。
+                    const inferred = current.choices.find((shop) => shop.name === food);
+                    record.shopId = inferred ? inferred.id : undefined;
+                }
                 record.food = food;
                 record.selectedAt = selectedAt;
                 return { record: record };
@@ -380,13 +466,58 @@ function createHarness(options) {
             clearHistory: unusedApi("clearHistory"),
             previewImport: unusedApi("previewImport"),
             applyImport: unusedApi("applyImport"),
-            fetchExport: unusedApi("fetchExport")
+            fetchExport: unusedApi("fetchExport"),
+            saveDish: async (shopId, dishId, data) => {
+                const shop = findChoice(shopId);
+                if (!shop.dishes) shop.dishes = [];
+                if (dishId == null) {
+                    shop.dishes.push({ id: nextMetaId++, name: data.name, rating: data.rating, comment: data.comment || "", archived: false });
+                } else {
+                    const existing = shop.dishes.find(d => d.id === dishId);
+                    Object.assign(existing, { name: data.name, rating: data.rating, comment: data.comment || "" });
+                }
+                return { updatedHistoryCount: 0 };
+            },
+            deleteDish: unusedApi("deleteDish"),
+            setChoiceArchived: async (id, archived) => {
+                const shop = findChoice(id);
+                shop.archived = archived;
+                return { choice: shop };
+            },
+            setDishArchived: async (shopId, dishId, archived) => {
+                const shop = findChoice(shopId);
+                const dish = shop.dishes.find(d => d.id === dishId);
+                dish.archived = archived;
+                return { shopId, dish };
+            },
+            updateShopMeta: async (id, patch) => {
+                const shop = findChoice(id);
+                Object.assign(shop, patch);
+                return { choice: shop };
+            },
+            mergeShops: async () => { throw new Error("stub"); },
+            splitShop: async () => { throw new Error("stub"); }
         },
+        AppValidation: require("../pwa/validation.js"),
         URL: { createObjectURL: () => "blob:stub", revokeObjectURL: () => {} },
         console
     };
 
     const source = fs.readFileSync(path.join(__dirname, "..", "index.js"), "utf8");
+    const shopFiltersEl = document.getElementById("shop-filters");
+    ["all", "rated", "empty", "archived"].forEach((value) => {
+        const button = document.createElement("button");
+        button.dataset.value = value;
+        shopFiltersEl.appendChild(button);
+    });
+    const dishFiltersEl = document.getElementById("dish-filters");
+    ["all", "good", "neutral", "bad", "unrated", "archived"].forEach((value) => {
+        const button = document.createElement("button");
+        button.dataset.value = value;
+        dishFiltersEl.appendChild(button);
+    });
+    document.getElementById("dish-form").elements = { rating: { value: "" } };
+    document.getElementById("random-dedupe-brand").checked = true;
     vm.createContext(sandbox);
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "views.js"), "utf8"), sandbox);
     vm.runInContext(source, sandbox, { filename: "index.js" });
@@ -399,6 +530,7 @@ function createHarness(options) {
         sandbox,
         options: config,
         historyUpdates: historyUpdates,
+        historyAdds: historyAdds,
         rankingFilters: rankingFilters,
         historyFilters: historyFilters,
         element: (id) => document.getElementById(id),
@@ -438,6 +570,17 @@ function metaChipRemoveButton(chip) {
 
 function previewChips(row) {
     return row.descendants().filter((node) => node.classList.contains("meta-chip-preview"));
+}
+
+function previewRow(row, kind) {
+    return row.descendants().find(
+        (node) => node.classList.contains("meta-preview-" + kind)
+    );
+}
+
+function metaRow(row, kind) {
+    const input = metaInput(row, kind);
+    return input ? input.parentElement : null;
 }
 
 function editChoiceButton(row) {
@@ -591,6 +734,396 @@ async function checkHistoryEditorKeepsTimeWhenOnlyTheFoodChanges() {
     assert.strictEqual(call.selectedAt, original, "没动时间却被改写了时间戳");
 }
 
+// 有菜品的店铺点「记录一次用餐」：选择器里同时列出餐厅本身和每道菜；
+// 选餐厅写餐厅名，选菜品写菜名，两种都带同一个店铺 id。
+async function checkMealPickerListsRestaurantAndDishes() {
+    const harness = createHarness();
+    await harness.settle();
+    harness.sandbox.window.location.hash = "#shops/9";
+    harness.sandbox.renderRoute();
+
+    const recordButton = harness.element("record-shop");
+    recordButton.dispatch("click", { currentTarget: recordButton });
+    await harness.settle(3);
+
+    const dialog = harness.element("meal-dialog");
+    assert.strictEqual(dialog.open, true, "有菜品的店铺点「记录一次用餐」要打开选择器");
+    assert.strictEqual(harness.element("meal-shop").textContent, "肯德基");
+    const options = harness.element("meal-options").children;
+    assert.strictEqual(options.length, 3, "选择器要列出餐厅和两道菜");
+    assert.ok(
+        options[0].text().includes("餐厅") && options[0].text().includes("肯德基"),
+        "第一项应是餐厅本身：" + options[0].text()
+    );
+    assert.ok(
+        options.some((option) => option.text().includes("香辣鸡腿堡")
+            && option.text().includes("好吃")),
+        "要列出好吃菜品及评价：" + harness.element("meal-options").text()
+    );
+    assert.ok(
+        options.some((option) => option.text().includes("原味鸡")
+            && option.text().includes("不好吃")),
+        "要列出不好吃菜品及评价：" + harness.element("meal-options").text()
+    );
+    assert.strictEqual(harness.historyAdds.length, 0, "只打开选择器时不应直接写历史");
+
+    options[0].click();
+    harness.element("save-meal").click();
+    await harness.settle(4);
+    assert.strictEqual(dialog.open, false, "记录完成后选择器要关闭");
+    assert.deepStrictEqual(
+        harness.historyAdds[0], { food: "肯德基", shopId: 9 },
+        "选餐厅要写餐厅名并带上店铺 id"
+    );
+    assert.ok(harness.element("food-history").text().includes("肯德基"));
+
+    recordButton.dispatch("click", { currentTarget: recordButton });
+    await harness.settle(3);
+    const dishOption = harness.element("meal-options").children
+        .find((option) => option.text().includes("香辣鸡腿堡"));
+    assert.ok(dishOption, "重新打开选择器后仍应有菜品选项");
+    dishOption.click();
+    harness.element("save-meal").click();
+    await harness.settle(4);
+    assert.deepStrictEqual(
+        harness.historyAdds[1], { food: "香辣鸡腿堡", shopId: 9 },
+        "选菜品要写菜名并带上同一个店铺 id"
+    );
+    assert.strictEqual(dialog.open, false, "选完菜品后选择器要关闭");
+    assert.ok(harness.element("food-history").text().includes("香辣鸡腿堡"));
+}
+
+// 首页确认走同一个选择器：有菜品的店先选餐厅或菜品，不直接写历史。
+async function checkHomeConfirmUsesMealPicker() {
+    const harness = createHarness();
+    await harness.settle();
+    harness.sandbox.selectFoodChoice("肯德基");
+    const confirmButton = harness.element("confirm-choice-btn");
+    confirmButton.click();
+    await harness.settle(4);
+
+    const dialog = harness.element("meal-dialog");
+    assert.strictEqual(dialog.open, true, "首页确认也要打开用餐选择器");
+    assert.strictEqual(harness.element("meal-shop").textContent, "肯德基");
+    const options = harness.element("meal-options").children;
+    assert.strictEqual(options.length, 3);
+    const dishOption = options.find((option) => option.text().includes("香辣鸡腿堡"));
+    assert.ok(dishOption, "首页选择器里也应能看到菜品");
+    dishOption.click();
+    harness.element("save-meal").click();
+    await harness.settle(4);
+
+    assert.deepStrictEqual(
+        harness.historyAdds[0], { food: "香辣鸡腿堡", shopId: 9 },
+        "首页选菜品要写菜名并带上店铺 id"
+    );
+    assert.strictEqual(dialog.open, false, "首页记录完成后选择器要关闭");
+    assert.strictEqual(confirmButton.disabled, false, "确认按钮要恢复可点");
+    assert.strictEqual(harness.element("selection-actions").hidden, true);
+}
+
+// 没有菜品的店铺：直接记录餐厅本身，不打开空的选择器。
+async function checkNoDishShopRecordsDirectly() {
+    const harness = createHarness();
+    await harness.settle();
+    harness.sandbox.selectFoodChoice("麦当劳");
+    harness.element("confirm-choice-btn").click();
+    await harness.settle(4);
+
+    assert.strictEqual(harness.element("meal-dialog").open, true, "没有菜品也可填写临时菜品和备注");
+    harness.element("save-meal").click();
+    await harness.settle(4);
+    assert.strictEqual(harness.element("meal-dialog").open, false);
+    assert.deepStrictEqual(
+        harness.historyAdds[0], { food: "麦当劳", shopId: 10 },
+        "没有菜品的店要直接记录餐厅名并带上店铺 id"
+    );
+    assert.ok(harness.element("food-history").text().includes("麦当劳"));
+    assert.strictEqual(harness.element("selection-actions").hidden, true);
+}
+
+async function checkHistoryRowShowsDishAndShop() {
+    const selectedAt = new Date().toISOString();
+    const harness = createHarness({
+        state: {
+            choices: CHOICES,
+            history: [{
+                id: "dish-row", shopId: 9, food: "香辣鸡腿", selectedAt,
+                editable: true, deletable: true
+            }]
+        }
+    });
+    await harness.settle();
+    const details = harness.element("food-history").children[0].descendants()
+        .find((node) => node.classList.contains("history-details"));
+    assert.ok(details, "历史记录要有详情文本");
+    assert.ok(
+        details.text().includes("香辣鸡腿 · 肯德基 · "),
+        "菜品历史要同时显示菜名和餐厅名：" + details.text()
+    );
+
+    const sameName = createHarness({
+        state: {
+            choices: CHOICES,
+            history: [{
+                id: "shop-row", shopId: 9, food: "肯德基", selectedAt,
+                editable: true, deletable: true
+            }]
+        }
+    });
+    await sameName.settle();
+    const shopDetails = sameName.element("food-history").children[0].descendants()
+        .find((node) => node.classList.contains("history-details"));
+    assert.ok(
+        !shopDetails.text().includes("肯德基 · 肯德基"),
+        "餐厅历史不能重复显示两次餐厅名：" + shopDetails.text()
+    );
+}
+
+// 编辑历史只改菜名时仍要回传原 shopId，否则记录会从所属店铺上掉下来。
+async function checkHistoryEditPreservesShopId() {
+    const harness = createHarness({
+        state: {
+            choices: CHOICES,
+            history: [{
+                id: "h-dish",
+                shopId: 9,
+                food: "香辣鸡腿堡",
+                selectedAt: RECENT_WITH_MILLIS.toISOString(),
+                editable: true,
+                deletable: true
+            }]
+        }
+    });
+    await harness.settle();
+    const row = harness.element("food-history").children[0];
+    row.descendants()
+        .find((node) => node.tagName === "BUTTON" && node.textContent === "编辑")
+        .click();
+    const foodInput = row.descendants().find(
+        (node) => node.tagName === "INPUT" && node.type === "text"
+    );
+    foodInput.value = "香辣鸡腿堡（加辣）";
+    row.descendants()
+        .find((node) => node.tagName === "BUTTON" && node.textContent === "保存")
+        .click();
+    await harness.settle(4);
+
+    const call = harness.historyUpdates[0];
+    assert.ok(call, "保存没有调用 updateHistory");
+    assert.strictEqual(call.food, "香辣鸡腿堡（加辣）");
+    assert.strictEqual(call.shopId, 9, "编辑历史必须带上原 shopId");
+    const refreshed = harness.element("food-history").children[0];
+    assert.ok(refreshed.text().includes("香辣鸡腿堡（加辣）"));
+    assert.ok(
+        refreshed.descendants().some((node) =>
+            node.tagName === "BUTTON" && node.classList.contains("link")),
+        "改菜名后历史记录仍应链接到原店铺"
+    );
+}
+
+// 首页最近吃过对菜品记录补齐餐厅名，餐厅记录不重复店名，并仍按 shopId 链接到店铺。
+async function checkRecentListShowsRecordFoodAndLinksShop() {
+    const harness = createHarness({
+        state: {
+            choices: CHOICES,
+            history: [{
+                id: "h-dish",
+                shopId: 9,
+                food: "香辣鸡腿堡",
+                selectedAt: RECENT_WITH_MILLIS.toISOString(),
+                editable: true,
+                deletable: true
+            }, {
+                id: "h-shop",
+                shopId: 9,
+                food: "肯德基",
+                selectedAt: RECENT_WITH_MILLIS.toISOString(),
+                editable: true,
+                deletable: true
+            }]
+        }
+    });
+    const opened = [];
+    harness.sandbox.openShop = (id) => { opened.push(id); };
+    await harness.settle();
+
+    const recent = harness.element("recent");
+    const dishRow = recent.children[0];
+    const shopRow = recent.children[1];
+    assert.ok(dishRow.text().includes("香辣鸡腿堡 · 肯德基"), "菜品记录要同时显示菜名和店名：" + dishRow.text());
+    assert.ok(shopRow.text().includes("肯德基"), "餐厅记录要显示店名：" + shopRow.text());
+    assert.ok(!shopRow.text().includes("肯德基 · 肯德基"), "餐厅记录不能重复显示两次店名：" + shopRow.text());
+    const button = dishRow.descendants().find((node) => node.tagName === "BUTTON");
+    assert.ok(button, "最近吃过的记录要有可点击的店铺链接");
+    button.click();
+    assert.deepStrictEqual(opened, [9], "最近吃过的记录要按 shopId 打开所属店铺");
+}
+
+async function checkImportPreviewDescriptions() {
+    const harness = createHarness();
+    await harness.settle();
+    const summaryEl = harness.element("import-summary");
+    const previewEl = harness.element("import-preview");
+
+    // v4 有覆盖损失且包含晚于备份导出时间的本机记录。
+    harness.sandbox.showImportPreview({
+        payload: { schemaVersion: 4, exportedAt: "2026-12-24T12:00:00.000Z", shops: [], history: [] },
+        preview: {
+            summary: {
+                choiceCount: 3, existingChoiceCount: 2, aliasCount: 1, locationCount: 2, tagCount: 1,
+                dishCount: 4, commentCount: 2, dishConflicts: 1,
+                historyCount: 5, historyIdConflictCount: 1, invalidCount: 0, duplicateCount: 0,
+                backupExportedAt: "2026-12-24T12:00:00.000Z",
+                localChoiceCount: 3, localHistoryCount: 7, localDishCount: 6,
+                localLatestHistoryAt: "2026-12-25T04:00:00.000Z",
+                replaceRemovedChoiceCount: 1, replaceRemovedHistoryCount: 2, replaceNewerHistoryCount: 1
+            }
+        }
+    });
+    assert.strictEqual(previewEl.hidden, false);
+    const v4LossText = summaryEl.textContent;
+    assert.ok(v4LossText.includes("备份内容：店铺 3 家（与本机同名 2 家"), v4LossText);
+    assert.ok(v4LossText.includes("合并导入：仅合并新增店铺/别名/地点/标签与不重复 ID 的历史；菜品冲突 1 道（保留本地）"), v4LossText);
+    assert.ok(v4LossText.includes("覆盖导入：备份导出时间 "), v4LossText);
+    assert.ok(v4LossText.includes("本机最新历史 "), v4LossText);
+    assert.ok(v4LossText.includes("会移除本机 1 家店、2 条历史（其中 1 条晚于备份导出时间）"), v4LossText);
+
+    // v4 无覆盖损失。
+    harness.sandbox.showImportPreview({
+        payload: { schemaVersion: 4, exportedAt: "2026-12-24T12:00:00.000Z", shops: [], history: [] },
+        preview: {
+            summary: {
+                choiceCount: 2, existingChoiceCount: 2, aliasCount: 0, locationCount: 0, tagCount: 0,
+                dishCount: 1, commentCount: 0, dishConflicts: 0,
+                historyCount: 2, historyIdConflictCount: 0, invalidCount: 0, duplicateCount: 0,
+                backupExportedAt: "2026-12-24T12:00:00.000Z",
+                localChoiceCount: 2, localHistoryCount: 2, localDishCount: 1,
+                localLatestHistoryAt: "2026-12-24T10:00:00.000Z",
+                replaceRemovedChoiceCount: 0, replaceRemovedHistoryCount: 0, replaceNewerHistoryCount: 0
+            }
+        }
+    });
+    const v4CleanText = summaryEl.textContent;
+    assert.ok(v4CleanText.includes("不会移除本机现有店铺或历史"), v4CleanText);
+    assert.ok(!v4CleanText.includes("；会移除本机"), v4CleanText);
+
+    // 存在 migrationWarnings 时预览区与完成提示均需展示。
+    harness.sandbox.showImportPreview({
+        payload: { schemaVersion: 4, exportedAt: "2026-12-24T12:00:00.000Z", shops: [], history: [] },
+        preview: {
+            summary: {
+                choiceCount: 1, existingChoiceCount: 1, aliasCount: 0, locationCount: 0, tagCount: 0,
+                dishCount: 0, commentCount: 0, dishConflicts: 0,
+                historyCount: 1, historyIdConflictCount: 0, invalidCount: 0, duplicateCount: 0,
+                backupExportedAt: "2026-12-24T12:00:00.000Z",
+                localChoiceCount: 1, localHistoryCount: 1, localDishCount: 0,
+                localLatestHistoryAt: "2026-12-24T10:00:00.000Z",
+                replaceRemovedChoiceCount: 0, replaceRemovedHistoryCount: 0, replaceNewerHistoryCount: 0,
+                migrationWarnings: ["历史记录「手擀面」未找到同名菜品"]
+            }
+        }
+    });
+    assert.ok(summaryEl.textContent.includes("迁移提示：1 条"), summaryEl.textContent);
+    const warnedMsg = harness.sandbox.importSummaryMessage("replace", {
+        choiceCount: 1, insertedDishes: 0, dishConflicts: 0, historyCount: 1,
+        migrationWarnings: ["历史记录「手擀面」未找到同名菜品"]
+    }, 4);
+    assert.ok(warnedMsg.includes("迁移提示 1 条"), warnedMsg);
+
+    // v2 缺菜品且无 exportedAt。
+    harness.sandbox.showImportPreview({
+        payload: { schemaVersion: 2, choices: [], history: [] },
+        preview: {
+            summary: {
+                choiceCount: 2, existingChoiceCount: 1, aliasCount: 0, locationCount: 0, tagCount: 0,
+                dishCount: 0, commentCount: 0, dishConflicts: 0,
+                historyCount: 1, historyIdConflictCount: 0, invalidCount: 0, duplicateCount: 0,
+                backupExportedAt: null,
+                localChoiceCount: 2, localHistoryCount: 2, localDishCount: 5,
+                localLatestHistoryAt: "2026-12-25T04:00:00.000Z",
+                replaceRemovedChoiceCount: 1, replaceRemovedHistoryCount: 1, replaceNewerHistoryCount: 0
+            }
+        }
+    });
+    const v2Text = summaryEl.textContent;
+    assert.ok(v2Text.includes("不含菜品（v2 旧版备份）"), v2Text);
+    assert.ok(!v2Text.includes("菜品冲突"), v2Text);
+    assert.ok(v2Text.includes("备份不含导出时间"), v2Text);
+    assert.ok(v2Text.includes("旧版备份不含菜品，会移除本机 5 道菜"), v2Text);
+
+    // 空备份。
+    harness.sandbox.showImportPreview({
+        payload: { schemaVersion: 4, exportedAt: "2026-12-24T12:00:00.000Z", shops: [], history: [] },
+        preview: {
+            summary: {
+                choiceCount: 0, existingChoiceCount: 0, aliasCount: 0, locationCount: 0, tagCount: 0,
+                dishCount: 0, commentCount: 0, dishConflicts: 0,
+                historyCount: 0, historyIdConflictCount: 0, invalidCount: 0, duplicateCount: 0,
+                backupExportedAt: "2026-12-24T12:00:00.000Z",
+                localChoiceCount: 2, localHistoryCount: 2, localDishCount: 5,
+                localLatestHistoryAt: "2026-12-25T04:00:00.000Z",
+                replaceRemovedChoiceCount: 2, replaceRemovedHistoryCount: 2, replaceNewerHistoryCount: 1
+            }
+        }
+    });
+    assert.ok(summaryEl.textContent.includes("空备份不会覆盖本机数据"), summaryEl.textContent);
+    assert.strictEqual(harness.element("replace-import-btn").disabled, true, "空备份应禁用覆盖导入按钮");
+
+    let confirmCalled = false;
+    harness.sandbox.window.confirm = () => { confirmCalled = true; return true; };
+    await harness.sandbox.applyPendingImport("replace");
+    assert.strictEqual(confirmCalled, false, "空备份不应弹出覆盖确认框");
+    assert.ok(harness.element("app-status").textContent.includes("备份中没有数据"), harness.element("app-status").textContent);
+
+    // importSummaryMessage 按版本与模式拆分文案。
+    const v2Msg = harness.sandbox.importSummaryMessage("merge", {
+        choiceCount: 2, insertedDishes: 0, dishConflicts: 0, historyCount: 1
+    }, 2);
+    assert.ok(v2Msg.includes("未包含菜品") && !v2Msg.includes("保留本地冲突"), v2Msg);
+
+    const v4ReplaceMsg = harness.sandbox.importSummaryMessage("replace", {
+        choiceCount: 2, insertedDishes: 3, dishConflicts: 0, historyCount: 1, snapshot: "2026-12-26T08:00:00.000Z"
+    }, 4);
+    assert.ok(v4ReplaceMsg.includes("导入菜品 3 道") && !v4ReplaceMsg.includes("保留本地冲突"), v4ReplaceMsg);
+
+    const v4MergeMsg = harness.sandbox.importSummaryMessage("merge", {
+        choiceCount: 2, insertedDishes: 1, dishConflicts: 2, historyCount: 1
+    }, 4);
+    assert.ok(v4MergeMsg.includes("新增菜品 1 道，保留本地冲突 2 道"), v4MergeMsg);
+
+    // 本地数据变更后，旧的导入预览应被清空。
+    harness.sandbox.showImportPreview({
+        payload: { schemaVersion: 4, exportedAt: "2026-12-24T12:00:00.000Z", shops: [], history: [] },
+        preview: {
+            summary: {
+                choiceCount: 1, existingChoiceCount: 1, aliasCount: 0, locationCount: 0, tagCount: 0,
+                dishCount: 1, commentCount: 0, dishConflicts: 0,
+                historyCount: 0, historyIdConflictCount: 0, invalidCount: 0, duplicateCount: 0,
+                backupExportedAt: "2026-12-24T12:00:00.000Z",
+                localChoiceCount: 1, localHistoryCount: 0, localDishCount: 1,
+                localLatestHistoryAt: null,
+                replaceRemovedChoiceCount: 0, replaceRemovedHistoryCount: 0, replaceNewerHistoryCount: 0
+            }
+        }
+    });
+    assert.strictEqual(previewEl.hidden, false);
+    await harness.sandbox.runAction(async () => ({ ok: true }), "已写入");
+    assert.strictEqual(previewEl.hidden, true, "本地数据变更后应清空过期导入预览");
+    assert.ok(harness.element("app-status").textContent.includes("请重新选择备份文件预览"));
+
+    // 改名时迁移展开态与元信息草稿。
+    const renameKey = "9|肯德基";
+    const renameNewKey = "9|新肯德基";
+    harness.sandbox.state.expandedChoices[renameKey] = true;
+    harness.sandbox.state.metaDrafts[renameKey + "|aliases"] = "KFC-new";
+    harness.sandbox.migrateChoiceState(renameKey, renameNewKey);
+    assert.strictEqual(harness.sandbox.state.expandedChoices[renameKey], undefined);
+    assert.strictEqual(harness.sandbox.state.expandedChoices[renameNewKey], true);
+    assert.strictEqual(harness.sandbox.state.metaDrafts[renameKey + "|aliases"], undefined);
+    assert.strictEqual(harness.sandbox.state.metaDrafts[renameNewKey + "|aliases"], "KFC-new");
+}
+
 // 排行榜条形图：条宽按相对最高次数缩放，段位选择（前 10 / 前 20 / 全部）真的切片。
 function rankingState() {
     const history = [];
@@ -622,7 +1155,7 @@ async function checkRankingChart() {
     // 食物1 出现 12 次（最高），食物12 出现 1 次；总计 78 次。
     assert.strictEqual(ranking.children.length, 10, "默认应该只显示前 10 条");
     assert.strictEqual(harness.element("ranking-note").textContent,
-        "共 12 家店铺，显示前 10 家（按确认次数排序）。");
+        "共 12 项，显示前 10 项（按确认次数排序）。");
     assert.deepStrictEqual(rankingBars(harness).slice(0, 2), ["100%", "92%"]);
     assert.ok(ranking.text().includes("12 次 · 15%"), "第一名占比不对：" + ranking.text());
     assert.ok(ranking.text().includes("11 次 · 14%"), "第二名占比不对：" + ranking.text());
@@ -630,7 +1163,7 @@ async function checkRankingChart() {
 
     harness.rankingFilters[1].click(); // 前 20
     assert.strictEqual(ranking.children.length, 12);
-    assert.strictEqual(harness.element("ranking-note").textContent, "共 12 家店铺，已全部列出。");
+    assert.strictEqual(harness.element("ranking-note").textContent, "共 12 项，已全部列出。");
 
     harness.rankingFilters[2].click(); // 全部
     assert.strictEqual(ranking.children.length, 12);
@@ -649,6 +1182,70 @@ async function checkRankingChart() {
         "没有历史时排行榜要有空状态：" + emptyHarness.element("food-ranking").text()
     );
     assert.strictEqual(emptyHarness.element("ranking-note").textContent, "");
+
+    // 同名已删/未关联记录与孤儿 shopId 的排行区分。
+    const mixedHarness = createHarness({
+        state: {
+            choices: CHOICES,
+            history: [
+                { id: "r1", shopId: 9, food: "肯德基", selectedAt: RECENT_WITH_MILLIS.toISOString(), editable: true, deletable: true },
+                { id: "r2", shopId: null, food: "肯德基", selectedAt: RECENT_WITH_MILLIS.toISOString(), editable: true, deletable: true },
+                { id: "r3", shopId: 999, food: "孤儿菜甲", selectedAt: RECENT_WITH_MILLIS.toISOString(), editable: true, deletable: true },
+                { id: "r4", shopId: 999, food: "孤儿菜乙", selectedAt: RECENT_WITH_MILLIS.toISOString(), editable: true, deletable: true }
+            ]
+        }
+    });
+    await mixedHarness.settle();
+    const mixedRanking = mixedHarness.sandbox.buildRanking();
+    assert.deepStrictEqual(
+        Array.from(mixedRanking, (entry) => entry.food),
+        ["肯德基", "孤儿菜乙", "孤儿菜甲", "肯德基（已删或未关联）"]
+    );
+    assert.strictEqual(mixedHarness.sandbox.formatHistoryDate("not-a-date"), "时间无效");
+
+    // 首页搜索结果展示命中菜品时带「菜品 」前缀。
+    mixedHarness.element("food-search-input").value = "香辣鸡腿堡";
+    mixedHarness.element("food-search-input").dispatch("input");
+    assert.ok(
+        mixedHarness.element("food-search-results").text().includes("菜品 香辣鸡腿堡"),
+        mixedHarness.element("food-search-results").text()
+    );
+
+    // 菜品名按码点校验（40 个 emoji 合法，41 个拒绝）。
+    const dishNameInput = mixedHarness.element("dish-name");
+    dishNameInput.value = "🍔".repeat(40);
+    mixedHarness.sandbox.checkDishName();
+    assert.strictEqual(dishNameInput.customValidity, "");
+    dishNameInput.value = "🍔".repeat(41);
+    mixedHarness.sandbox.checkDishName();
+    assert.ok(dishNameInput.customValidity.includes("40"));
+
+    // index.html 统计标签与 dish-name maxlength。
+    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+    assert.ok(html.includes('<span>去重项数</span>'), "统计卡片应使用「去重项数」");
+    const dishNameMarkup = html.match(/<input id="dish-name"[^>]*>/);
+    assert.ok(dishNameMarkup && !dishNameMarkup[0].includes("maxlength="), "dish-name 不应再使用 UTF-16 maxlength");
+
+    // 校验成功后也应清空 importFileInput.value。
+    mixedHarness.sandbox.AppApi.previewImport = async () => ({
+        payload: { schemaVersion: 4, exportedAt: "2026-12-24T12:00:00.000Z", shops: [], history: [] },
+        preview: {
+            summary: {
+                choiceCount: 1, existingChoiceCount: 1, aliasCount: 0, locationCount: 0, tagCount: 0,
+                dishCount: 0, commentCount: 0, dishConflicts: 0,
+                historyCount: 0, historyIdConflictCount: 0, invalidCount: 0, duplicateCount: 0,
+                backupExportedAt: "2026-12-24T12:00:00.000Z",
+                localChoiceCount: 1, localHistoryCount: 0, localDishCount: 0,
+                localLatestHistoryAt: null,
+                replaceRemovedChoiceCount: 0, replaceRemovedHistoryCount: 0, replaceNewerHistoryCount: 0
+            }
+        }
+    });
+    const fileInput = mixedHarness.element("import-file-input");
+    fileInput.files = [{ name: "backup.json" }];
+    fileInput.value = "backup.json";
+    await mixedHarness.sandbox.handleImportFile();
+    assert.strictEqual(fileInput.value, "", "校验成功后应清空 importFileInput.value");
 }
 
 // 数据备份：导出和选择文件必须是同款真按钮；隐藏的文件输入只做数据管道，
@@ -932,7 +1529,7 @@ async function checkHistoryNoteIsNotRewrittenUnnecessarily() {
     assert.ok(value.startsWith("全部："));
 }
 
-// 店铺列表默认折叠：卡片上只有名字、只读的别名/标签预览和一个「编辑」按钮。
+// 店铺列表默认折叠：卡片上只有名字、只读的别名/地点/标签预览和一个「编辑」按钮。
 // 这条同时守住"整页都是空输入框"的老问题：折叠态一个 input 都不该有。
 async function checkChoicesAreCollapsedByDefault() {
     const harness = createHarness();
@@ -956,12 +1553,19 @@ async function checkChoicesAreCollapsedByDefault() {
 
     const kfcRow = display.children[0];
     assert.ok(kfcRow.text().includes("肯德基"));
-    // 别名和标签本身一直看得见，藏起来的只是输入框。
+    // 别名、地点和标签本身一直看得见，藏起来的只是输入框。
     const chips = previewChips(kfcRow);
     assert.deepStrictEqual(
         chips.map((chip) => chip.text()).sort(),
-        ["KFC", "快餐"],
-        "折叠态要预览已有的别名和标签，实际：" + JSON.stringify(chips.map((c) => c.text()))
+        ["KFC", "快餐", "梅园"],
+        "折叠态要预览已有的别名、地点和标签，实际："
+            + JSON.stringify(chips.map((c) => c.text()))
+    );
+    const locationPreview = previewRow(kfcRow, "locations");
+    assert.ok(locationPreview, "有地点的店铺要渲染地点预览行");
+    assert.ok(
+        locationPreview.text().includes("地点") && locationPreview.text().includes("梅园"),
+        "地点预览行要带类别前缀和地点：" + locationPreview.text()
     );
     chips.forEach((chip) => {
         assert.strictEqual(
@@ -971,7 +1575,7 @@ async function checkChoicesAreCollapsedByDefault() {
         );
     });
 
-    // 没有别名和标签的店铺不该渲染空的预览行。
+    // 没有别名、地点和标签的店铺不该渲染空的预览行。
     const plainRow = display.children[2];
     assert.ok(plainRow.text().includes("米饭"));
     assert.strictEqual(previewChips(plainRow).length, 0);
@@ -982,7 +1586,7 @@ async function checkChoicesAreCollapsedByDefault() {
     );
 }
 
-// 点「编辑」展开出两个输入框，点「收起」再折回去；展开时别名输入框直接拿到焦点。
+// 点「编辑」展开出三个输入框，点「收起」再折回去；展开时别名输入框直接拿到焦点。
 async function checkEditorTogglesOpenAndClosed() {
     const harness = createHarness();
     await harness.settle();
@@ -996,16 +1600,20 @@ async function checkEditorTogglesOpenAndClosed() {
     );
     assert.deepStrictEqual(
         metaInputs(row).map((input) => input.dataset.metaKind).sort(),
-        ["aliases", "tags"],
-        "展开后要同时有别名和标签两个输入框"
+        ["aliases", "locations", "tags"],
+        "展开后要同时有别名、地点和标签三个输入框"
     );
     assert.strictEqual(
         metaInput(row, "aliases").focused,
         true,
         "展开就是为了改东西，别名输入框应该直接拿到焦点"
     );
-    // 预览不因为展开而消失：编辑时也要看得见当前有哪些别名和标签。
-    assert.strictEqual(previewChips(row).length, 2);
+    // 预览不因为展开而消失：编辑时也要看得见当前有哪些别名、地点和标签。
+    assert.strictEqual(
+        previewChips(row).length,
+        3,
+        "展开后预览里的别名、地点和标签块都要保留"
+    );
 
     // 两张卡片可以同时展开（NN/g：允许一次打开多个，不要互相踢掉）。
     const other = openEditor(harness, 1);
@@ -1074,6 +1682,87 @@ async function checkChoiceFilter() {
     assert.strictEqual(note.textContent, "共 4 家店铺。");
 }
 
+// 地点是独立字段：首页搜索和列表筛选都按 locations 命中，结果说明标明「地点」。
+async function checkLocationSearchAndFilter() {
+    const harness = createHarness();
+    await harness.settle();
+
+    const searchInput = harness.element("food-search-input");
+    const results = harness.element("food-search-results");
+    searchInput.value = "梅园";
+    searchInput.dispatch("input");
+    assert.strictEqual(results.children.length, 1, "按地点搜索应只命中肯德基：" + results.text());
+    assert.ok(results.text().includes("肯德基"));
+    assert.ok(
+        results.text().includes("地点 梅园"),
+        "搜索结果要标明命中的是地点：" + results.text()
+    );
+
+    const filter = harness.element("choice-filter-input");
+    const display = harness.element("display-food-choice");
+    filter.value = "梅园";
+    filter.dispatch("input");
+    assert.strictEqual(display.children.length, 1, "按地点筛选应只显示肯德基");
+    assert.ok(display.children[0].text().includes("肯德基"));
+    assert.strictEqual(
+        harness.element("choice-filter-note").textContent,
+        "筛选出 1 / 4 家店铺。"
+    );
+
+    filter.value = "";
+    filter.dispatch("input");
+    assert.strictEqual(display.children.length, CHOICES.length);
+}
+
+// 地点和标签分开编辑：加地点只写 locations，删地点只删 locations，不能动 tags。
+async function checkLocationMetaEditsSeparatelyFromTags() {
+    const harness = createHarness();
+    await harness.settle();
+    const row = openEditor(harness, 0);
+
+    assert.strictEqual(metaRow(row, "locations").children[0].textContent, "地点");
+    assert.strictEqual(metaRow(row, "tags").children[0].textContent, "标签");
+    assert.ok(metaRow(row, "locations").text().includes("梅园"));
+    assert.ok(!metaRow(row, "locations").text().includes("快餐"));
+    assert.ok(metaRow(row, "tags").text().includes("快餐"));
+    assert.ok(!metaRow(row, "tags").text().includes("梅园"));
+
+    const locationInput = metaInput(row, "locations");
+    locationInput.value = "桂园";
+    metaAddButton(locationInput).click();
+    await harness.settle(5);
+
+    let refreshed = harness.element("display-food-choice").children[0];
+    let locationRow = metaRow(refreshed, "locations");
+    let tagRow = metaRow(refreshed, "tags");
+    assert.ok(locationRow.text().includes("桂园"), "新地点没有渲染在「地点」行：" + locationRow.text());
+    assert.ok(!tagRow.text().includes("桂园"), "新地点不该被当成标签：" + tagRow.text());
+    assert.ok(locationRow.text().includes("梅园"), "加地点不能丢掉已有地点");
+    assert.ok(tagRow.text().includes("快餐"), "加地点不能影响已有标签");
+
+    const newLocationChip = metaChip(refreshed, "桂园");
+    assert.ok(newLocationChip && newLocationChip.parentElement === locationRow);
+    metaChipRemoveButton(newLocationChip).click();
+    await harness.settle(5);
+
+    refreshed = harness.element("display-food-choice").children[0];
+    locationRow = metaRow(refreshed, "locations");
+    tagRow = metaRow(refreshed, "tags");
+    assert.ok(!locationRow.text().includes("桂园"), "删除后的地点不该还在");
+    assert.ok(locationRow.text().includes("梅园"));
+    assert.ok(tagRow.text().includes("快餐"), "删地点不能动标签");
+    assert.strictEqual(metaChip(refreshed, "快餐").parentElement, tagRow);
+
+    // 再删一个已有地点，验证删除接口只作用于 locations。
+    metaChipRemoveButton(metaChip(refreshed, "梅园")).click();
+    await harness.settle(5);
+    refreshed = harness.element("display-food-choice").children[0];
+    locationRow = metaRow(refreshed, "locations");
+    tagRow = metaRow(refreshed, "tags");
+    assert.ok(!locationRow.text().includes("梅园"));
+    assert.ok(tagRow.text().includes("快餐"));
+}
+
 // 加别名会让整张列表重渲染，筛选词和已经展开的编辑器都必须活下来。
 async function checkFilterAndEditorSurviveRerender() {
     const harness = createHarness();
@@ -1114,7 +1803,7 @@ async function checkNewChoiceOpensItsEditor() {
     assert.ok(last.classList.contains("choice-expanded"), "新店铺的编辑器应该自动展开");
     assert.deepStrictEqual(
         metaInputs(last).map((input) => input.dataset.metaKind).sort(),
-        ["aliases", "tags"]
+        ["aliases", "locations", "tags"]
     );
     assert.strictEqual(harness.element("user-food-choice").value, "", "添加框要清空");
     assert.strictEqual(
@@ -1265,7 +1954,7 @@ async function checkChoiceStateDoesNotOutliveTheList() {
 
     // 模拟重新加载：同一批 id 被换成了完全不同的店铺
     harness.sandbox.AppApi.initialize = async () => ({
-        choices: [{ id: 9, name: "完全不同的新菜", aliases: [], tags: [] }],
+        choices: [{ id: 9, name: "完全不同的新菜", aliases: [], locations: [], tags: [] }],
         history: []
     });
     harness.element("retry-load-btn").dispatch("click");
@@ -1507,15 +2196,343 @@ function checkHomeMarkup() {
     );
 }
 
+function checkPhase3BMarkup() {
+    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+    const css = fs.readFileSync(path.join(__dirname, "..", "main.css"), "utf8");
+    assert.ok(html.includes('data-value="archived">已归档</button>'), "店铺筛选缺少已归档 tab");
+    for (const [val, label] of [["all", "全部"], ["good", "好吃"], ["neutral", "一般"], ["bad", "不好吃"], ["unrated", "未评价"], ["archived", "已归档"]]) {
+        assert.ok(html.includes(`data-value="${val}">${label}</button>`), "菜品筛选缺少 " + label);
+    }
+    assert.ok(html.includes('id="archive-dish"'), "dish-dialog 缺少归档按钮");
+    assert.ok(html.includes('id="shop-meta-dialog"'), "缺少 shop-meta-dialog");
+    assert.ok(html.includes('id="merge-dialog"'), "缺少 merge-dialog");
+    assert.ok(html.includes('id="split-dialog"'), "缺少 split-dialog");
+    assert.ok(html.includes('id="shop-meta-section"'), "详情页缺少店铺属性区");
+    assert.ok(html.includes('id="shop-children-section"'), "详情页缺少下属档口区");
+    assert.ok(css.includes(".neutral") && css.includes(".unrated"), "CSS 缺少四档评价样式");
+    assert.ok(css.includes(".badge-archived"), "CSS 缺少归档徽标样式");
+}
+
+async function checkArchiveAndFilterBehavior() {
+    const archivedShop = {
+        id: 20, name: "老字号面馆", kind: "shop", parentId: null, brand: null, archived: true,
+        aliases: [], locations: [{ id: 21, location: "广八路" }], tags: [],
+        dishes: [{ id: 201, name: "热干面", rating: "good", comment: "", archived: false }]
+    };
+    const canteen = {
+        id: 30, name: "桂园食堂", kind: "canteen", parentId: null, brand: null, archived: false,
+        aliases: [], locations: [{ id: 31, location: "桂园" }], tags: [], dishes: []
+    };
+    const stall = {
+        id: 31, name: "桂园一楼面档", kind: "stall", parentId: 30, brand: "测试品牌", archived: false,
+        aliases: [], locations: [{ id: 32, location: "桂园" }], tags: [],
+        dishes: [
+            { id: 301, name: "酸辣粉", rating: "neutral", comment: "还行", archived: false },
+            { id: 302, name: "拌粉", rating: "unrated", comment: "", archived: false },
+            { id: 303, name: "停售汤粉", rating: "good", comment: "停卖了", archived: true }
+        ]
+    };
+    const harness = createHarness({
+        state: {
+            choices: [canteen, stall, archivedShop],
+            history: [{
+                id: "hv1", shopId: 20, spotNameSnapshot: "老字号面馆", items: [], note: "",
+                food: "老字号面馆", selectedAt: RECENT_WITH_MILLIS.toISOString(), editable: true, deletable: true
+            }]
+        }
+    });
+    harness.sandbox.renderShopRow = harness.sandbox.renderShopRow; // keep real row renderer
+    await harness.settle();
+
+    // 活跃列表不包含已归档门店，说明里有另 1 家已归档提示。
+    const list = harness.element("display-food-choice");
+    assert.strictEqual(list.children.length, 2, "默认列表不应显示已归档店铺");
+    assert.ok(harness.element("choice-filter-note").textContent.includes("另 1 家已归档"));
+    assert.ok(harness.element("recommendations").textContent.includes("从 2 家店里挑一家"));
+
+    // 首页搜索排除已归档店铺，但给出提示。
+    harness.element("food-search-input").value = "老字号";
+    harness.element("food-search-input").dispatch("input");
+    assert.ok(harness.element("food-search-results").text().includes("1 家已归档店铺匹配"));
+
+    // 随机选店不会抽到已归档店铺。
+    for (let i = 0; i < 10; i++) {
+        harness.sandbox.generateRandomFood();
+        assert.notStrictEqual(harness.sandbox.state.pendingShopId, 20, "随机选店不应抽中已归档店铺");
+    }
+
+    // 切换到已归档 tab 后可看到老字号面馆。
+    harness.element("shop-filters").children.find(b => b.dataset.value === "archived").click();
+    assert.strictEqual(harness.element("display-food-choice").children.length, 1);
+    assert.ok(harness.element("display-food-choice").text().includes("老字号面馆"));
+
+    // 排行榜标注已归档。
+    assert.ok(harness.element("food-ranking").text().includes("老字号面馆（已归档）"));
+
+    // 四档评价 + 菜品归档筛选。
+    harness.sandbox.window.location.hash = "#shops/31";
+    harness.sandbox.renderRoute();
+    const dishTabs = harness.element("dish-filters").children;
+    assert.ok(dishTabs.find(b => b.dataset.value === "all").textContent === "全部 2");
+    assert.ok(dishTabs.find(b => b.dataset.value === "neutral").textContent === "一般 1");
+    assert.ok(dishTabs.find(b => b.dataset.value === "unrated").textContent === "未评价 1");
+    assert.ok(dishTabs.find(b => b.dataset.value === "archived").textContent === "已归档 1");
+    dishTabs.find(b => b.dataset.value === "neutral").click();
+    assert.strictEqual(harness.element("dishes").children.length, 1);
+    assert.ok(harness.element("dishes").text().includes("酸辣粉"));
+    dishTabs.find(b => b.dataset.value === "archived").click();
+    assert.strictEqual(harness.element("dishes").children.length, 1);
+    assert.ok(harness.element("dishes").text().includes("停售汤粉"));
+
+    // 属性弹窗的父级下拉排除自身和子孙，避免循环引用。
+    harness.sandbox.openShopMetaDialog(canteen);
+    const parentValues = harness.element("shop-meta-parent").children.map(o => o.value);
+    assert.ok(!parentValues.includes("30"), "父级下拉不能包含自身");
+    assert.ok(!parentValues.includes("31"), "父级下拉不能包含下属档口");
+
+    // 全部归档时随机选店给出明确提示。
+    const allArchived = createHarness({ state: { choices: [archivedShop], history: [] } });
+    await allArchived.settle();
+    allArchived.sandbox.generateRandomFood();
+    assert.ok(allArchived.element("form-error").textContent.includes("没有未归档的店铺"));
+}
+
+async function checkMergeAndSplitPreviews() {
+    const canteen = {
+        id: 1, name: "梅园食堂", kind: "canteen", parentId: null, brand: null, archived: false,
+        aliases: [{ id: 1, alias: "梅食" }],
+        locations: [{ id: 1, location: "梅园" }],
+        tags: [{ id: 1, tag: "食堂" }],
+        dishes: [
+            { id: 101, name: "黄焖鸡", rating: "good", comment: "好吃", archived: false },
+            { id: 102, name: "麻辣烫", rating: "neutral", comment: "", archived: false }
+        ]
+    };
+    const branch = {
+        id: 2, name: "梅园黄焖鸡", kind: "stall", parentId: 1, brand: null, archived: false,
+        aliases: [], locations: [{ id: 2, location: "梅园" }], tags: [],
+        dishes: [
+            { id: 201, name: "黄焖鸡", rating: "bad", comment: "略咸", archived: false }
+        ]
+    };
+    const harness = createHarness({
+        state: {
+            choices: [canteen, branch],
+            history: [
+                {
+                    id: "m1", shopId: 1, spotNameSnapshot: "梅园食堂",
+                    items: [{ dishId: 101, name: "黄焖鸡" }], note: "",
+                    food: "黄焖鸡", selectedAt: RECENT_WITH_MILLIS.toISOString(), editable: true, deletable: true
+                },
+                {
+                    id: "m2", shopId: 1, spotNameSnapshot: "梅园食堂",
+                    items: [{ dishId: 101, name: "黄焖鸡" }, { dishId: 102, name: "麻辣烫" }], note: "",
+                    food: "黄焖鸡", selectedAt: RECENT_WITH_MILLIS.toISOString(), editable: true, deletable: true
+                }
+            ]
+        }
+    });
+    await harness.settle();
+
+    // 合并预览：检测菜品冲突、目标在源子树上提、历史快照同步。
+    harness.sandbox.openMergeDialog(canteen);
+    assert.strictEqual(harness.element("merge-dialog").open, true);
+    const mergePreviewText = harness.element("merge-preview").text();
+    assert.ok(mergePreviewText.includes("迁入 1 道，同名合并 1 道"), mergePreviewText);
+    assert.ok(mergePreviewText.includes("菜品冲突 1 道"), mergePreviewText);
+    assert.ok(mergePreviewText.includes("黄焖鸡（源：好吃 / 目标：不好吃）"), mergePreviewText);
+    assert.ok(mergePreviewText.includes("自动上提其父级"), mergePreviewText);
+    assert.strictEqual(harness.element("merge-sync-history").checked, true);
+    assert.ok(harness.element("merge-sync-text").textContent.includes("2 条"));
+    harness.sandbox.cancelMerge();
+    assert.strictEqual(harness.element("merge-dialog").open, false);
+
+    // 拆分预览：检测 dishId 断开风险提示（双向）以及食堂默认拆成档口。
+    harness.sandbox.openSplitDialog(canteen);
+    assert.strictEqual(harness.element("split-dialog").open, true);
+    assert.strictEqual(harness.element("split-kind").value, "stall");
+    assert.strictEqual(harness.element("split-parent").value, "1");
+    // 勾选菜品 101（黄焖鸡）并勾选历史 m1（含 101），留下历史 m2（含 101 和 102）-> stayed_dish_moved！
+    const dishCheckboxes = harness.element("split-dishes").descendants().filter(n => n.type === "checkbox");
+    const historyCheckboxes = harness.element("split-history").descendants().filter(n => n.type === "checkbox");
+    dishCheckboxes[0].checked = true;
+    dishCheckboxes[0].dispatch("change");
+    historyCheckboxes[0].checked = true;
+    historyCheckboxes[0].dispatch("change");
+    let splitText = harness.element("split-preview").text();
+    assert.ok(splitText.includes("留在源店的历史中有 1 处引用了迁出菜品"), splitText);
+    assert.strictEqual(harness.element("split-sync-history").checked, true);
+    assert.ok(harness.element("split-sync-text").textContent.includes("1 条"));
+
+    // 取消勾选菜品 101 -> moved_dish_stayed！
+    dishCheckboxes[0].checked = false;
+    dishCheckboxes[0].dispatch("change");
+    splitText = harness.element("split-preview").text();
+    assert.ok(splitText.includes("所选历史中有 1 处菜品引用仍留在源店"), splitText);
+    harness.sandbox.cancelSplit();
+    assert.strictEqual(harness.element("split-dialog").open, false);
+}
+
+function checkPhase3CMarkup() {
+    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+    const css = fs.readFileSync(path.join(__dirname, "..", "main.css"), "utf8");
+    for (const id of [
+        "random-filters", "random-location", "random-kind", "random-tag", "random-dedupe-brand",
+        "shop-facet-filters", "filter-kind", "filter-location", "filter-brand", "filter-tag",
+        "group-by-brand", "clear-shop-facets", "brand-suggestions"
+    ]) {
+        assert.ok(html.includes(`id="${id}"`), "index.html 缺少 #" + id);
+    }
+    const filter = html.indexOf('id="choice-filter-input"');
+    const facets = html.indexOf('id="shop-facet-filters"');
+    const note = html.indexOf('id="choice-filter-note"');
+    assert.ok(filter < facets && facets < note, "多维筛选条应位于搜索框与说明之间");
+    assert.ok(css.includes(".facet-bar") && css.includes(".brand-group-branches"), "CSS 缺少筛选与品牌分组样式");
+    assert.ok(css.includes(".random-choice-panel #recommendations") && css.includes("min-height: 3.1em"), "CSS 应预留 #recommendations 高度，避免连点换一家时按钮跳动");
+}
+
+async function checkPhase3CFacetsAndBrandDedupe() {
+    const shops = [
+        {
+            id: 1, name: "麦当劳（枫园）", kind: "shop", parentId: null, brand: "麦当劳", archived: false,
+            aliases: [], locations: [{ id: 1, location: "枫园" }], tags: [{ id: 1, tag: "汉堡" }],
+            dishes: [{ id: 11, name: "麦辣鸡腿堡", rating: "good", comment: "", archived: false }]
+        },
+        {
+            id: 2, name: "麦当劳（工学部）", kind: "shop", parentId: null, brand: "麦当劳", archived: false,
+            aliases: [], locations: [{ id: 2, location: "工学部" }], tags: [{ id: 2, tag: "汉堡" }],
+            dishes: [{ id: 21, name: "板烧鸡腿堡", rating: "neutral", comment: "", archived: false }]
+        },
+        {
+            id: 3, name: "McDonalds 街道口", kind: "shop", parentId: null, brand: "mcdonalds", archived: false,
+            aliases: [], locations: [{ id: 3, location: "街道口" }], tags: [{ id: 3, tag: "汉堡" }], dishes: []
+        },
+        {
+            id: 4, name: "麦当劳测试店", kind: "shop", parentId: null, brand: "MCDONALDS", archived: false,
+            aliases: [], locations: [{ id: 4, location: "梅园" }], tags: [{ id: 4, tag: "快餐" }], dishes: []
+        },
+        {
+            id: 5, name: "桂园面档", kind: "stall", parentId: null, brand: null, archived: false,
+            aliases: [], locations: [{ id: 5, location: "桂园" }], tags: [{ id: 5, tag: "面" }], dishes: []
+        },
+        {
+            id: 6, name: "旧麦当劳", kind: "shop", parentId: null, brand: "麦当劳", archived: true,
+            aliases: [], locations: [{ id: 6, location: "梅园" }], tags: [{ id: 6, tag: "汉堡" }], dishes: []
+        }
+    ];
+
+    const harness = createHarness({ state: { choices: shops, history: [] } });
+    await harness.settle();
+
+    // 默认按品牌去重：5 家活跃店 -> 麦当劳(2) + mcdonalds(2) + 桂园面档(1) = 3 组。
+    assert.ok(
+        harness.element("recommendations").textContent.includes("按品牌去重 3 组"),
+        harness.element("recommendations").textContent
+    );
+
+    // 确定性验证：dedupeBrand=true 时，两家同品牌和一家独立店各自等概率；且「换一家」跳过同品牌其他分店。
+    const dedupeSample = [
+        shops[0], shops[1], shops[4]
+    ];
+    let pickFirst = harness.sandbox.pickRandomChoice(dedupeSample, { dedupeBrand: true }, () => 0.1);
+    assert.strictEqual(pickFirst.groupCount, 2);
+    assert.strictEqual(pickFirst.brandPeerCount, 2);
+    assert.strictEqual(pickFirst.choice.brand, "麦当劳");
+    let pickSecond = harness.sandbox.pickRandomChoice(dedupeSample, { dedupeBrand: true }, () => 0.9);
+    assert.strictEqual(pickSecond.choice.id, 5, "第二个随机分组应等概率抽到独立店");
+    let switched = harness.sandbox.pickRandomChoice(dedupeSample, { dedupeBrand: true, excludeShopId: 1 }, () => 0.0);
+    assert.strictEqual(switched.choice.id, 5, "多组情况下换一家应跳过同品牌分店");
+    let singleBrandSwitch = harness.sandbox.pickRandomChoice([shops[0], shops[1]], { dedupeBrand: true, excludeShopId: 1 }, () => 0.0);
+    assert.strictEqual(singleBrandSwitch.choice.id, 2, "仅剩单一品牌时换一家应切换同品牌分店");
+
+    // 筛选先于品牌分组：按地点「梅园」筛选时，只剩 id=4，不混入已归档 id=6 或其他地点分店。
+    let locPicked = harness.sandbox.pickRandomChoice(shops, { location: "梅园", dedupeBrand: true }, () => 0.0);
+    assert.strictEqual(locPicked.eligibleCount, 1);
+    assert.strictEqual(locPicked.choice.id, 4);
+
+    // 品牌搜素命中并展示「品牌 」前缀。
+    harness.element("food-search-input").value = "mcdonalds";
+    harness.element("food-search-input").dispatch("input");
+    assert.ok(harness.element("food-search-results").text().includes("品牌 mcdonalds"), harness.element("food-search-results").text());
+
+    // 列表多维筛选 + 未设品牌筛选 + 清除按钮。
+    const kindSel = harness.element("filter-kind");
+    const locSel = harness.element("filter-location");
+    const brandSel = harness.element("filter-brand");
+    const clearBtn = harness.element("clear-shop-facets");
+    assert.strictEqual(clearBtn.hidden, true);
+    brandSel.value = "mcdonalds";
+    brandSel.dispatch("change");
+    assert.strictEqual(clearBtn.hidden, false);
+    assert.strictEqual(harness.element("display-food-choice").children.length, 2, "大小写不同的同品牌应一起筛出");
+    locSel.value = "梅园";
+    locSel.dispatch("change");
+    assert.strictEqual(harness.element("display-food-choice").children.length, 1);
+    assert.ok(harness.element("display-food-choice").text().includes("麦当劳测试店"));
+
+    clearBtn.click();
+    assert.strictEqual(clearBtn.hidden, true);
+    assert.strictEqual(harness.element("display-food-choice").children.length, 5);
+
+    kindSel.value = "stall";
+    kindSel.dispatch("change");
+    assert.strictEqual(harness.element("display-food-choice").children.length, 1);
+    assert.ok(harness.element("display-food-choice").text().includes("桂园面档"));
+    clearBtn.click();
+
+    brandSel.value = "__none__";
+    brandSel.dispatch("change");
+    assert.strictEqual(harness.element("display-food-choice").children.length, 1);
+    assert.ok(harness.element("display-food-choice").text().includes("桂园面档"));
+    clearBtn.click();
+
+    // 按品牌合并分组：5 家活跃店 -> 麦当劳(2分店) + mcdonalds(2分店) + 桂园面档 = 3 项，默认折叠分店。
+    const groupCb = harness.element("group-by-brand");
+    groupCb.checked = true;
+    groupCb.dispatch("change");
+    assert.strictEqual(harness.element("display-food-choice").children.length, 3);
+    assert.ok(harness.element("choice-filter-note").textContent.includes("按品牌合并为 3 项"));
+    const firstGroup = harness.element("display-food-choice").children[0];
+    assert.ok(firstGroup.text().includes("2 家分店"));
+    assert.strictEqual(firstGroup.children.length, 1, "默认折叠分店");
+    firstGroup.children[0].click();
+    assert.strictEqual(harness.element("display-food-choice").children[0].children.length, 2, "点击后展开分店列表");
+
+    // 品牌自动补全 datalist 包含规范化去重后的品牌。
+    harness.sandbox.openShopMetaDialog(shops[4]);
+    const suggestions = harness.element("brand-suggestions").children.map(o => o.value);
+    assert.deepStrictEqual(suggestions.sort(), ["mcdonalds", "麦当劳"].sort());
+    harness.sandbox.cancelShopMeta();
+
+    // 首页筛选无匹配时给予明确错误提示。
+    const randLoc = harness.element("random-location");
+    const randKind = harness.element("random-kind");
+    randLoc.value = "桂园";
+    randLoc.dispatch("change");
+    randKind.value = "convenience";
+    randKind.dispatch("change");
+    assert.ok(harness.element("recommendations").textContent.includes("当前筛选条件下没有可选店铺"));
+    harness.sandbox.generateRandomFood();
+    assert.ok(harness.element("form-error").textContent.includes("当前筛选条件下没有可选店铺"));
+}
+
 async function main() {
     checkHomeMarkup();
     checkHeaderMarkup();
     checkChoicesMarkup();
     checkBackupMarkup();
+    checkPhase3BMarkup();
+    checkPhase3CMarkup();
+    await checkArchiveAndFilterBehavior();
+    await checkMergeAndSplitPreviews();
+    await checkPhase3CFacetsAndBrandDedupe();
     await checkImportButtonOpensPicker();
+    await checkImportPreviewDescriptions();
     await checkChoicesAreCollapsedByDefault();
     await checkEditorTogglesOpenAndClosed();
     await checkChoiceFilter();
+    await checkLocationSearchAndFilter();
+    await checkLocationMetaEditsSeparatelyFromTags();
     await checkFilterAndEditorSurviveRerender();
     await checkDraftsSurviveRerender();
     await checkChoiceStateDoesNotOutliveTheList();
@@ -1531,6 +2548,12 @@ async function main() {
     await checkRemovalWithFailedRefreshRemovesTheChip();
     await checkHistoryEditorEditsFoodAndTime();
     await checkHistoryEditorKeepsTimeWhenOnlyTheFoodChanges();
+    await checkMealPickerListsRestaurantAndDishes();
+    await checkHomeConfirmUsesMealPicker();
+    await checkNoDishShopRecordsDirectly();
+    await checkHistoryRowShowsDishAndShop();
+    await checkHistoryEditPreservesShopId();
+    await checkRecentListShowsRecordFoodAndLinksShop();
     await checkRankingChart();
     checkHistoryMarkup();
     await checkHistoryRangeFilter();
@@ -1555,15 +2578,15 @@ async function main() {
         "启动不应产生错误状态：" + harness.element("app-status").textContent
     );
 
-    // 折叠态没有输入框，展开之后别名和标签两个输入框都要在。
+    // 折叠态没有输入框，展开之后别名、地点和标签三个输入框都要在。
     display.children.forEach((row, index) => {
         editChoiceButton(row).click();
         const expandedRow = harness.element("display-food-choice").children[index];
         const kinds = metaInputs(expandedRow).map((input) => input.dataset.metaKind).sort();
         assert.deepStrictEqual(
             kinds,
-            ["aliases", "tags"],
-            "第 " + index + " 家店铺展开后要有别名和标签两个输入框，实际："
+            ["aliases", "locations", "tags"],
+            "第 " + index + " 家店铺展开后要有别名、地点和标签三个输入框，实际："
                 + JSON.stringify(kinds)
         );
         editChoiceButton(expandedRow).click();
@@ -1589,6 +2612,7 @@ async function main() {
     );
     assert.ok(kfcRow.text().includes("肯德基"), "第一行应该是肯德基，实际：" + kfcRow.text());
     assert.ok(kfcRow.text().includes("KFC"), "已有别名应该渲染成标签块：" + kfcRow.text());
+    assert.ok(kfcRow.text().includes("梅园"), "已有地点应该渲染成标签块：" + kfcRow.text());
     assert.ok(kfcRow.text().includes("快餐"), "已有标签应该渲染成标签块：" + kfcRow.text());
 
     const searchInput = harness.element("food-search-input");

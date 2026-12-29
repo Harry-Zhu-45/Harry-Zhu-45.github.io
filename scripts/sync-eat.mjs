@@ -11,6 +11,7 @@
 // 源项目全程只读：只调用它自己的 tools/prepare_pwa.py。
 
 import {
+	chmodSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -74,6 +75,16 @@ function walk(root, dir = root, out = []) {
 	return out;
 }
 
+// mkdtempSync 默认创建 0700 目录，源目录也可能带 0600 文件；落盘前统一为 0755/0644。
+function normalizePermissions(dir) {
+	chmodSync(dir, 0o755);
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) normalizePermissions(path);
+		else chmodSync(path, 0o644);
+	}
+}
+
 function main() {
 	const generator = join(source, 'tools', 'prepare_pwa.py');
 	if (!existsSync(generator)) fail(`找不到生成器: ${generator}`);
@@ -114,6 +125,7 @@ function main() {
 			return;
 		}
 
+		normalizePermissions(staging);
 		// 替换：先把旧目录挪开，再 rename 暂存目录进来，最后删旧的
 		const backup = `${output}.eat-old`;
 		rmSync(backup, { recursive: true, force: true });

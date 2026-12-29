@@ -837,7 +837,7 @@ FakeFactory.prototype.startUpgrade = function(upgrade) {
         order: record.order.slice()
     };
     var connection = new FakeConnection(this, upgrade.databaseName, staged, upgrade.targetVersion);
-    var transaction = new FakeTransaction(connection, [], "versionchange");
+    var transaction = new FakeTransaction(connection, staged.order.slice(), "versionchange");
     connection.upgradeTransaction = transaction;
 
     transaction.oncomplete = function() {

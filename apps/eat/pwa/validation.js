@@ -31,77 +31,96 @@
     // 与 database.py 顶部的常量一一对应。改任何一个都要两边一起改，
     // tests/test_validation.js 会拿 database.py 的当前值比对。
     var APP_ID = "what-should-we-eat";
-    var SCHEMA_VERSION = 3;
+    var SCHEMA_VERSION = 5;
+    var SPOT_KINDS = ["shop", "canteen", "stall", "convenience", "meal_prep"];
+    var DISH_RATINGS = ["good", "neutral", "bad", "unrated"];
     var MAX_FOOD_LENGTH = 40;
+    var MAX_NOTE_LENGTH = 200;
     var MAX_IMPORT_ITEMS = 100000;
     var MAX_CHOICE_META_ITEMS = 20;
     var MIN_TIMESTAMP_YEAR = 1970;
     var MAX_TIMESTAMP_YEAR = 2100;
-    // 历史记录可编辑/可删除的窗口（含今天，按手机本地日历日算）。
-    // 改这个数字要同时改 index.html 的说明文案和 README。
-    var HISTORY_EDIT_WINDOW_DAYS = 5;
     var SNAPSHOT_LIMIT = 10;
+    // v2/v3 把地点和类别都放在 tags 里。导入旧备份时只迁移这些已知地点；
+    // 无法确认的标签保留为类别，避免凭空丢弃用户数据。
+    var LEGACY_LOCATION_NAMES = [
+        "梅园", "桂园", "珞珈门", "南二门", "枫园", "工学部", "街道口",
+        "工学部菜市场", "广八路", "田园", "信部", "星湖园", "银泰",
+        "东湖新村", "珈园", "未来城", "群光"
+    ];
 
-    // 首次启动可选项，提取自 2026-12-02 的网页版导出；不包含历史记录。
+    // 首次启动可选项，同步自 Phase 4 整理的 v5 门店目录（2026-12-27）；不包含菜品与历史记录。
     var DEFAULT_CHOICE_DATA = [
-        {"name": "肯德基", "aliases": ["KFC"], "tags": ["梅园", "珞珈门"]},
-        {"name": "旺鸭旺烧腊饭", "aliases": [], "tags": ["南二门"]},
-        {"name": "麦当劳", "aliases": ["McDonalds", "金拱门"], "tags": ["枫园", "工学部", "街道口"]},
-        {"name": "80卤味", "aliases": ["巴黎卤味"], "tags": ["工学部菜市场", "外卖"]},
-        {"name": "原汤牛肉粉", "aliases": [], "tags": ["广八路"]},
-        {"name": "工学部羊肉粉", "aliases": [], "tags": ["工学部"]},
-        {"name": "怪味面", "aliases": [], "tags": ["广八路"]},
-        {"name": "潮汕牛肉粿条", "aliases": [], "tags": ["广八路", "珞珈门"]},
-        {"name": "花头馄饨", "aliases": [], "tags": ["广八路"]},
-        {"name": "长沙小家常", "aliases": [], "tags": ["广八路"]},
-        {"name": "沙县小吃", "aliases": [], "tags": ["田园", "信部", "广八路"]},
-        {"name": "中百罗森", "aliases": ["Lawson"], "tags": ["梅园", "便利店"]},
-        {"name": "重庆小面", "aliases": [], "tags": ["工学部", "星湖园"]},
-        {"name": "山西刀削面", "aliases": [], "tags": ["珞珈门"]},
-        {"name": "喜家德水饺", "aliases": [], "tags": ["银泰"]},
-        {"name": "胖哥饺子馆", "aliases": [], "tags": ["东湖新村"]},
-        {"name": "碳锅鱼", "aliases": [], "tags": ["东湖新村"]},
-        {"name": "鸡公煲", "aliases": [], "tags": ["广八路"]},
-        {"name": "袁记云饺", "aliases": [], "tags": []},
-        {"name": "氧气层", "aliases": [], "tags": ["梅园"]},
-        {"name": "饱嗝食集", "aliases": ["饱立来"], "tags": ["梅园"]},
-        {"name": "周麻婆", "aliases": [], "tags": ["梅园"]},
-        {"name": "大志小厨", "aliases": [], "tags": ["工学部"]},
-        {"name": "顶屋咖喱", "aliases": [], "tags": ["东湖新村"]},
-        {"name": "周闪闪川菜馆", "aliases": [], "tags": ["街道口"]},
-        {"name": "汤师傅东北菜", "aliases": [], "tags": ["珞珈门"]},
-        {"name": "红牛餐厅", "aliases": [], "tags": ["广八路"]},
-        {"name": "兴兴餐馆", "aliases": [], "tags": ["广八路"]},
-        {"name": "舌尖大师", "aliases": [], "tags": ["广八路"]},
-        {"name": "香茵波克", "aliases": ["梅园"], "tags": ["汉堡"]},
-        {"name": "杨姐烤肉拌饭", "aliases": [], "tags": ["外卖", "东湖新村"]},
-        {"name": "营养液", "aliases": [], "tags": ["代餐"]},
-        {"name": "铁板炒饭", "aliases": [], "tags": []},
-        {"name": "手擀面", "aliases": [], "tags": ["珞珈门"]},
-        {"name": "老乡鸡", "aliases": [], "tags": ["珈园"]},
-        {"name": "711", "aliases": [], "tags": ["便利店", "梅园"]},
-        {"name": "赤牧", "aliases": [], "tags": ["自助餐"]},
-        {"name": "西厢饺子馆", "aliases": [], "tags": ["田园"]},
-        {"name": "肉包蛋", "aliases": [], "tags": ["代餐"]},
-        {"name": "川味坊", "aliases": [], "tags": ["工学部"]},
-        {"name": "江西小炒", "aliases": [], "tags": ["信部"]},
-        {"name": "长白山料理", "aliases": [], "tags": ["韩餐"]},
-        {"name": "大同刀削面", "aliases": [], "tags": ["星湖园"]},
-        {"name": "心鲜水饺", "aliases": [], "tags": ["星湖园"]},
-        {"name": "减脂餐", "aliases": [], "tags": ["梅园"]},
-        {"name": "塔斯汀", "aliases": [], "tags": ["汉堡", "外卖"]},
-        {"name": "寿司郎", "aliases": [], "tags": ["银泰"]},
-        {"name": "律食魔方", "aliases": [], "tags": ["桂园", "信部"]},
-        {"name": "煎百味", "aliases": [], "tags": ["珈园"]},
-        {"name": "明洞山山葵烤肉", "aliases": [], "tags": ["银泰"]},
-        {"name": "大盘鸡", "aliases": [], "tags": ["广八路"]},
-        {"name": "椰子鸡", "aliases": [], "tags": []},
-        {"name": "猪肚鸡", "aliases": [], "tags": []},
-        {"name": "韩日馆", "aliases": [], "tags": ["珞珈门"]},
-        {"name": "妈妈餐馆", "aliases": [], "tags": ["东湖新村"]},
-        {"name": "双喜铁板烧", "aliases": [], "tags": []},
-        {"name": "云南米线", "aliases": [], "tags": ["未来城"]},
-        {"name": "滨寿司", "aliases": [], "tags": ["群光"]}
+        {"id":1,"name":"肯德基（梅园）","kind":"shop","parentId":null,"brand":"肯德基","aliases":["KFC"],"locations":["梅园"],"tags":[]},
+        {"id":64,"name":"肯德基（珞珈门）","kind":"shop","parentId":null,"brand":"肯德基","aliases":["KFC"],"locations":["珞珈门"],"tags":[]},
+        {"id":2,"name":"旺鸭旺烧腊饭","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["南二门"],"tags":[]},
+        {"id":3,"name":"麦当劳（枫园）","kind":"shop","parentId":null,"brand":"麦当劳","aliases":["McDonalds","金拱门"],"locations":["枫园"],"tags":[]},
+        {"id":65,"name":"麦当劳（工学部）","kind":"shop","parentId":null,"brand":"麦当劳","aliases":["McDonalds","金拱门"],"locations":["工学部"],"tags":[]},
+        {"id":66,"name":"麦当劳（街道口）","kind":"shop","parentId":null,"brand":"麦当劳","aliases":["McDonalds","金拱门"],"locations":["街道口"],"tags":[]},
+        {"id":4,"name":"80卤味","kind":"shop","parentId":null,"brand":null,"aliases":["巴黎卤味"],"locations":["工学部菜市场"],"tags":["外卖"]},
+        {"id":5,"name":"原汤牛肉粉","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":6,"name":"工学部羊肉粉","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["工学部"],"tags":[]},
+        {"id":7,"name":"怪味面","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":8,"name":"潮汕牛肉粿条（珞珈门）","kind":"shop","parentId":null,"brand":"潮汕牛肉粿条","aliases":[],"locations":["珞珈门"],"tags":[]},
+        {"id":67,"name":"潮汕牛肉粿条（广八路）","kind":"shop","parentId":null,"brand":"潮汕牛肉粿条","aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":9,"name":"花头馄饨","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":10,"name":"长沙小家常","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":11,"name":"沙县小吃（田园）","kind":"shop","parentId":null,"brand":"沙县小吃","aliases":[],"locations":["田园"],"tags":[]},
+        {"id":70,"name":"沙县小吃（信部）","kind":"shop","parentId":null,"brand":"沙县小吃","aliases":[],"locations":["信部"],"tags":[]},
+        {"id":71,"name":"沙县小吃（广八路）","kind":"shop","parentId":null,"brand":"沙县小吃","aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":12,"name":"中百罗森","kind":"convenience","parentId":null,"brand":"中百罗森","aliases":["Lawson"],"locations":["梅园"],"tags":[]},
+        {"id":13,"name":"重庆小面（工学部）","kind":"shop","parentId":null,"brand":"重庆小面","aliases":[],"locations":["工学部"],"tags":[]},
+        {"id":68,"name":"重庆小面（星湖园）","kind":"stall","parentId":62,"brand":"重庆小面","aliases":[],"locations":["星湖园"],"tags":[]},
+        {"id":14,"name":"山西刀削面","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["珞珈门"],"tags":[]},
+        {"id":15,"name":"喜家德水饺","kind":"shop","parentId":null,"brand":"喜家德水饺","aliases":[],"locations":["银泰"],"tags":[]},
+        {"id":16,"name":"胖哥饺子馆","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["东湖新村"],"tags":[]},
+        {"id":17,"name":"碳锅鱼","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["东湖新村"],"tags":[]},
+        {"id":18,"name":"鸡公煲","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":19,"name":"袁记云饺","kind":"shop","parentId":null,"brand":"袁记云饺","aliases":[],"locations":[],"tags":[]},
+        {"id":20,"name":"氧气层","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["梅园"],"tags":[]},
+        {"id":21,"name":"饱嗝食集","kind":"shop","parentId":null,"brand":null,"aliases":["饱立来"],"locations":["梅园"],"tags":[]},
+        {"id":22,"name":"周麻婆","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["梅园"],"tags":[]},
+        {"id":23,"name":"大志小厨","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["工学部"],"tags":[]},
+        {"id":24,"name":"顶屋咖喱","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["东湖新村"],"tags":[]},
+        {"id":25,"name":"周闪闪川菜馆","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["街道口"],"tags":[]},
+        {"id":26,"name":"汤师傅东北菜","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["珞珈门"],"tags":[]},
+        {"id":27,"name":"红牛餐厅","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":28,"name":"兴兴餐馆","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":29,"name":"舌尖大师","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":30,"name":"香茵波克","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["梅园"],"tags":["汉堡"]},
+        {"id":31,"name":"杨姐烤肉拌饭","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["东湖新村"],"tags":["外卖"]},
+        {"id":32,"name":"营养液","kind":"meal_prep","parentId":null,"brand":null,"aliases":[],"locations":[],"tags":[]},
+        {"id":33,"name":"铁板炒饭","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":[],"tags":[]},
+        {"id":34,"name":"徐姐手擀面","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["珞珈门"],"tags":[]},
+        {"id":35,"name":"老乡鸡","kind":"stall","parentId":61,"brand":"老乡鸡","aliases":[],"locations":["珈园"],"tags":[]},
+        {"id":36,"name":"711","kind":"convenience","parentId":null,"brand":"711","aliases":[],"locations":["梅园"],"tags":[]},
+        {"id":37,"name":"赤牧","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":[],"tags":["自助餐"]},
+        {"id":38,"name":"西厢饺子馆","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["田园"],"tags":[]},
+        {"id":39,"name":"肉包蛋","kind":"meal_prep","parentId":null,"brand":null,"aliases":[],"locations":[],"tags":[]},
+        {"id":40,"name":"川味坊","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["工学部"],"tags":[]},
+        {"id":41,"name":"江西小炒","kind":"stall","parentId":63,"brand":null,"aliases":[],"locations":["信部"],"tags":[]},
+        {"id":42,"name":"长白山料理","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":[],"tags":["韩餐"]},
+        {"id":43,"name":"大同刀削面","kind":"stall","parentId":62,"brand":null,"aliases":[],"locations":["星湖园"],"tags":[]},
+        {"id":44,"name":"心鲜水饺","kind":"stall","parentId":62,"brand":null,"aliases":[],"locations":["星湖园"],"tags":[]},
+        {"id":46,"name":"塔斯汀","kind":"shop","parentId":null,"brand":"塔斯汀","aliases":[],"locations":[],"tags":["汉堡","外卖"]},
+        {"id":47,"name":"寿司郎","kind":"shop","parentId":null,"brand":"寿司郎","aliases":[],"locations":["银泰"],"tags":[]},
+        {"id":48,"name":"律食魔方（桂园）","kind":"stall","parentId":60,"brand":"律食魔方","aliases":[],"locations":["桂园"],"tags":[]},
+        {"id":69,"name":"律食魔方（信部）","kind":"stall","parentId":63,"brand":"律食魔方","aliases":[],"locations":["信部"],"tags":[]},
+        {"id":49,"name":"煎百味","kind":"stall","parentId":61,"brand":null,"aliases":[],"locations":["珈园"],"tags":[]},
+        {"id":50,"name":"明洞山山葵烤肉","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["银泰"],"tags":[]},
+        {"id":51,"name":"大盘鸡","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["广八路"],"tags":[]},
+        {"id":52,"name":"椰子鸡","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":[],"tags":[]},
+        {"id":53,"name":"猪肚鸡","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":[],"tags":[]},
+        {"id":54,"name":"韩日馆","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["珞珈门"],"tags":[]},
+        {"id":55,"name":"妈妈餐馆","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["东湖新村"],"tags":[]},
+        {"id":56,"name":"双喜铁板烧","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["东湖新村"],"tags":[]},
+        {"id":57,"name":"云南米线","kind":"shop","parentId":null,"brand":null,"aliases":[],"locations":["未来城"],"tags":[]},
+        {"id":58,"name":"滨寿司","kind":"shop","parentId":null,"brand":"滨寿司","aliases":[],"locations":["群光"],"tags":[]},
+        {"id":59,"name":"梅园食堂","kind":"canteen","parentId":null,"brand":null,"aliases":[],"locations":["梅园"],"tags":[]},
+        {"id":60,"name":"桂园食堂","kind":"canteen","parentId":null,"brand":null,"aliases":[],"locations":["桂园"],"tags":[]},
+        {"id":61,"name":"珈园食堂","kind":"canteen","parentId":null,"brand":null,"aliases":[],"locations":["珈园"],"tags":[]},
+        {"id":62,"name":"星湖园食堂","kind":"canteen","parentId":null,"brand":null,"aliases":[],"locations":["星湖园"],"tags":[]},
+        {"id":63,"name":"信部食堂","kind":"canteen","parentId":null,"brand":null,"aliases":[],"locations":["信部"],"tags":[]}
     ];
     var DEFAULT_CHOICES = DEFAULT_CHOICE_DATA.map(function(choice) { return choice.name; });
 
@@ -484,36 +503,26 @@
     }
 
     /*
-     * is_editable_timestamp 的移植：今天及前四个本地日历日内可编辑。
-     * 解析不了的记录不可编辑（但可删除，见下）。
+     * 今天及更早的可解析历史记录均可编辑（已取消 5 天编辑锁）。
+     * 时间戳损坏或落在未来的记录仍不可编辑（但可删除，见下）。
      */
     function isEditableTimestamp(timestamp) {
         var epoch = parseValue(timestamp);
         if (epoch === null) {
             return false;
         }
-        var daysAgo = todayDayIndex() - localDayIndex(epoch);
-        return daysAgo >= 0 && daysAgo < HISTORY_EDIT_WINDOW_DAYS;
+        return localDayIndex(epoch) <= todayDayIndex();
     }
 
     /*
-     * is_deletable_timestamp 的移植：窗口内的记录可删；时间戳损坏、或落在未来
-     * 的记录属于垃圾数据，也必须可删，否则用户只能"清空全部历史"来摆脱它。
+     * 所有历史记录均可删除（含历史久远、时间戳损坏或落在未来的记录）。
      */
-    function isDeletableTimestamp(timestamp) {
-        var epoch = parseValue(timestamp);
-        if (epoch === null) {
-            return true;
-        }
-        var daysAgo = todayDayIndex() - localDayIndex(epoch);
-        if (daysAgo < 0) {
-            return true;
-        }
-        return daysAgo < HISTORY_EDIT_WINDOW_DAYS;
+    function isDeletableTimestamp() {
+        return true;
     }
 
     /*
-     * _clean_meta_values 的移植：清洗备份里的 aliases/tags，
+     * _clean_meta_values 的移植：清洗备份里的 aliases/locations/tags，
      * 返回 {values, invalid, duplicate}。超过上限的条目计入无效数：
      * 它们会被静默丢弃，用户至少在预览里看得到。
      */
@@ -565,23 +574,145 @@
      * _prepare_import 的移植：把一份备份清洗成可写入的数据 + 预览摘要。
      * 摘要里的 choiceCount 等六个字段就是 index.js 的导入预览读的那几个。
      */
-    function normalizeDish(item) {
-        if (!isPlainObject(item) || !["good", "bad"].includes(item.rating)) {
-            throw new ValidationError("请选择好吃或不好吃");
+    function validPositiveId(id) {
+        return Number.isSafeInteger(id) && id > 0 && id < Number.MAX_SAFE_INTEGER;
+    }
+
+    function normalizeBrand(value) {
+        if (value === null) {
+            return null;
+        }
+        if (typeof value !== "string") {
+            throw new ValidationError("品牌名称必须是文本或空值");
+        }
+        return normalizeFood(value);
+    }
+
+    function normalizeNote(value) {
+        if (typeof value !== "string" || codePoints(value).length > MAX_NOTE_LENGTH) {
+            throw new ValidationError("备注须为 " + MAX_NOTE_LENGTH + " 字以内的文字");
+        }
+        return value;
+    }
+
+    function normalizeDish(item, options) {
+        var settings = options || {};
+        var allowedRatings = settings.legacyV4 ? ["good", "bad"] : DISH_RATINGS;
+        if (!isPlainObject(item) || !allowedRatings.includes(item.rating)) {
+            throw new ValidationError(settings.legacyV4 ? "请选择好吃或不好吃" : "菜品评价无效");
         }
         if (typeof item.comment !== "string" || codePoints(item.comment).length > 200) {
             throw new ValidationError("评价须为 200 字以内的文字");
         }
-        return { name: normalizeFood(item.name), rating: item.rating, comment: item.comment };
+        var archived = false;
+        if (settings.strictArchived) {
+            if (typeof item.archived !== "boolean") {
+                throw new ValidationError("菜品归档状态无效");
+            }
+            archived = item.archived;
+        } else if (item.archived !== undefined) {
+            if (typeof item.archived !== "boolean") {
+                throw new ValidationError("菜品归档状态无效");
+            }
+            archived = item.archived;
+        }
+        return { name: normalizeFood(item.name), rating: item.rating, comment: item.comment, archived: archived };
     }
 
-    // v3 按完整备份校验，不能沿用旧版跳过无效行的策略。
-    function prepareV3(payload) {
+    function normalizeVisitItem(item, validDishIds) {
+        if (!isPlainObject(item)) {
+            throw new ValidationError("备份中用餐菜品格式无效");
+        }
+        var name = normalizeFood(item.name);
+        if (item.dishId !== null) {
+            if (!validPositiveId(item.dishId) || !validDishIds || !validDishIds.has(item.dishId)) {
+                throw new ValidationError("备份中用餐菜品关联无效或跨店引用");
+            }
+        }
+        return { dishId: item.dishId, name: name };
+    }
+
+    function validateParentLinks(shops) {
+        var byId = new Map();
+        shops.forEach(function(shop) {
+            byId.set(shop.id, shop);
+        });
+        shops.forEach(function(shop) {
+            if (shop.parentId === null) {
+                return;
+            }
+            if (!validPositiveId(shop.parentId) || !byId.has(shop.parentId)) {
+                throw new ValidationError("备份中店铺父级引用无效");
+            }
+            if (shop.parentId === shop.id) {
+                throw new ValidationError("备份中店铺父级不能引用自身");
+            }
+        });
+        shops.forEach(function(shop) {
+            var visited = new Set([shop.id]);
+            var cursor = shop.parentId;
+            while (cursor !== null) {
+                if (visited.has(cursor)) {
+                    throw new ValidationError("备份中店铺父级存在循环引用");
+                }
+                visited.add(cursor);
+                cursor = byId.get(cursor).parentId;
+            }
+        });
+    }
+
+    function isLegacyLocation(value) {
+        var key = foldedKey(value);
+        return LEGACY_LOCATION_NAMES.some(function(name) {
+            return foldedKey(name) === key;
+        });
+    }
+
+    function splitLegacyTags(values) {
+        var result = { locations: [], tags: [] };
+        values.forEach(function(value) {
+            if (typeof value === "string" && isLegacyLocation(value)) {
+                result.locations.push(value);
+            } else {
+                result.tags.push(value);
+            }
+        });
+        return result;
+    }
+
+    function migrateLegacyVisit(row, shopById, migrationWarnings) {
+        if (row.shopId === null) {
+            return { spotNameSnapshot: row.food, items: [], note: "" };
+        }
+        var shop = shopById.get(row.shopId);
+        if (foldedKey(row.food) === foldedKey(shop.name)) {
+            return { spotNameSnapshot: shop.name, items: [], note: "" };
+        }
+        var foodKey = foldedKey(row.food);
+        var matchedDish = shop.dishes.find(function(dish) {
+            return foldedKey(dish.name) === foodKey;
+        });
+        if (matchedDish) {
+            return {
+                spotNameSnapshot: shop.name,
+                items: [{ dishId: matchedDish.id, name: row.food }],
+                note: ""
+            };
+        }
+        migrationWarnings.push(
+            "历史记录「" + row.food + "」（ID " + row.id + "）未在「" + shop.name + "」菜品列表中找到同名菜品，已按临时菜品保留"
+        );
+        return {
+            spotNameSnapshot: shop.name,
+            items: [{ dishId: null, name: row.food }],
+            note: ""
+        };
+    }
+
+    // v5 按完整契约校验，含 kind / parentId 引用完整性 / brand / archived / visit.items / note。
+    function prepareV5(payload) {
         function check(ok, field) {
             if (!ok) throw new ValidationError("备份中" + field + "无效或重复");
-        }
-        function validId(id) {
-            return Number.isSafeInteger(id) && id > 0 && id < Number.MAX_SAFE_INTEGER;
         }
         check(Array.isArray(payload.shops) && Array.isArray(payload.history), "店铺或历史");
         check(typeof payload.exportedAt === "string", "导出时间");
@@ -592,21 +723,106 @@
         let dishCount = 0;
         let commentCount = 0;
         const choices = payload.shops.map(shop => {
-            check(isPlainObject(shop) && validId(shop.id) && !ids.has(shop.id), "店铺 ID");
+            check(isPlainObject(shop) && validPositiveId(shop.id) && !ids.has(shop.id), "店铺 ID");
             ids.add(shop.id);
             check(Number.isSafeInteger(shop.position) && shop.position >= 0 &&
                 shop.position < Number.MAX_SAFE_INTEGER && !positions.has(shop.position), "店铺顺序");
             positions.add(shop.position);
-            for (const field of ["aliases", "tags", "dishes"]) {
+            check(SPOT_KINDS.includes(shop.kind), "店铺类型");
+            check(shop.parentId === null || validPositiveId(shop.parentId), "店铺父级引用");
+            const brand = normalizeBrand(shop.brand);
+            check(typeof shop.archived === "boolean", "店铺归档状态");
+            for (const field of ["aliases", "locations", "tags", "dishes"]) {
                 check(Array.isArray(shop[field]), field);
             }
-            check([...shop.aliases, ...shop.tags].every(value => typeof value === "string"), "别名或标签");
+            check([...shop.aliases, ...shop.locations, ...shop.tags].every(value => typeof value === "string"), "别名、地点或标签");
             const dishIds = new Set();
             const names = new Set();
             const dishes = shop.dishes.map(item => {
-                const dish = normalizeDish(item);
+                const dish = normalizeDish(item, { strictArchived: true });
                 const key = foldedKey(dish.name);
-                check(validId(item.id) && !dishIds.has(item.id) && !names.has(key), "菜品");
+                check(validPositiveId(item.id) && !dishIds.has(item.id) && !names.has(key), "菜品");
+                dishIds.add(item.id);
+                names.add(key);
+                dishCount++;
+                if (dish.comment) commentCount++;
+                return { id: item.id, ...dish };
+            });
+            return { ...shop, kind: shop.kind, parentId: shop.parentId, brand, archived: shop.archived, dishes };
+        });
+        validateParentLinks(choices);
+        const dishIdsByShop = new Map(choices.map(shop => [shop.id, new Set(shop.dishes.map(dish => dish.id))]));
+        const normalizedVisits = payload.history.map(row => {
+            check(isPlainObject(row) && typeof row.id === "string" && row.id.trim() &&
+                typeof row.selectedAt === "string" && (row.shopId === null || ids.has(row.shopId)), "历史记录或店铺关联");
+            check(typeof row.spotNameSnapshot === "string", "历史店铺快照");
+            const spotNameSnapshot = row.spotNameSnapshot === "" ? "" : normalizeFood(row.spotNameSnapshot);
+            check(Array.isArray(row.items), "用餐菜品列表");
+            const validDishIds = row.shopId === null ? null : dishIdsByShop.get(row.shopId);
+            const items = row.items.map(item => normalizeVisitItem(item, validDishIds));
+            if (items.length === 0 && !spotNameSnapshot) {
+                throw new ValidationError("备份中历史记录缺少店铺或菜品名称");
+            }
+            const note = normalizeNote(row.note);
+            const food = items.length > 0 ? items[0].name : spotNameSnapshot;
+            return {
+                id: row.id,
+                selectedAt: row.selectedAt,
+                shopId: row.shopId,
+                spotNameSnapshot,
+                items,
+                note,
+                food
+            };
+        });
+        const result = prepareRows(choices, normalizedVisits, false);
+        check(!result.summary.invalidCount && !result.summary.duplicateCount, "店铺、别名、地点、标签或历史");
+        result.data.choices.forEach((entry, i) => {
+            const { id, position, kind, parentId, brand, archived, dishes } = choices[i];
+            Object.assign(entry, { id, position, kind, parentId, brand, archived, dishes });
+        });
+        result.data.history.forEach((row, i) => {
+            const visit = normalizedVisits[i];
+            Object.assign(row, {
+                shopId: visit.shopId,
+                spotNameSnapshot: visit.spotNameSnapshot,
+                items: visit.items,
+                note: visit.note
+            });
+        });
+        Object.assign(result.summary, { dishCount, commentCount, migrationWarnings: [] });
+        return result;
+    }
+
+    // v4 按完整备份校验，再保守升级为 v5 结构（不猜 kind / parentId / brand，不丢未匹配菜品）。
+    function prepareV4(payload) {
+        function check(ok, field) {
+            if (!ok) throw new ValidationError("备份中" + field + "无效或重复");
+        }
+        check(Array.isArray(payload.shops) && Array.isArray(payload.history), "店铺或历史");
+        check(typeof payload.exportedAt === "string", "导出时间");
+        parseTimestamp(payload.exportedAt);
+        check(payload.shops.length <= MAX_IMPORT_ITEMS && payload.history.length <= MAX_IMPORT_ITEMS, "记录数");
+        const ids = new Set();
+        const positions = new Set();
+        let dishCount = 0;
+        let commentCount = 0;
+        const choices = payload.shops.map(shop => {
+            check(isPlainObject(shop) && validPositiveId(shop.id) && !ids.has(shop.id), "店铺 ID");
+            ids.add(shop.id);
+            check(Number.isSafeInteger(shop.position) && shop.position >= 0 &&
+                shop.position < Number.MAX_SAFE_INTEGER && !positions.has(shop.position), "店铺顺序");
+            positions.add(shop.position);
+            for (const field of ["aliases", "locations", "tags", "dishes"]) {
+                check(Array.isArray(shop[field]), field);
+            }
+            check([...shop.aliases, ...shop.locations, ...shop.tags].every(value => typeof value === "string"), "别名、地点或标签");
+            const dishIds = new Set();
+            const names = new Set();
+            const dishes = shop.dishes.map(item => {
+                const dish = normalizeDish(item, { legacyV4: true });
+                const key = foldedKey(dish.name);
+                check(validPositiveId(item.id) && !dishIds.has(item.id) && !names.has(key), "菜品");
                 dishIds.add(item.id);
                 names.add(key);
                 dishCount++;
@@ -619,15 +835,42 @@
             check(isPlainObject(row) && typeof row.id === "string" && row.id.trim() &&
                 typeof row.selectedAt === "string" && (row.shopId === null || ids.has(row.shopId)), "历史记录或店铺关联");
         }
-        const result = prepareRows(choices, payload.history);
-        check(!result.summary.invalidCount && !result.summary.duplicateCount, "店铺、别名、标签或历史");
+        const result = prepareRows(choices, payload.history, false);
+        check(!result.summary.invalidCount && !result.summary.duplicateCount, "店铺、别名、地点、标签或历史");
+        const shopById = new Map();
         result.data.choices.forEach((entry, i) => {
             const { id, position, dishes } = choices[i];
-            Object.assign(entry, { id, position, dishes });
+            Object.assign(entry, {
+                id,
+                position,
+                kind: "shop",
+                parentId: null,
+                brand: null,
+                archived: false,
+                dishes
+            });
+            shopById.set(id, entry);
         });
-        result.data.history.forEach((row, i) => { row.shopId = payload.history[i].shopId; });
-        Object.assign(result.summary, { dishCount, commentCount });
+        const migrationWarnings = [];
+        result.data.history.forEach((row, i) => {
+            row.shopId = payload.history[i].shopId;
+            Object.assign(row, migrateLegacyVisit(row, shopById, migrationWarnings));
+        });
+        Object.assign(result.summary, { dishCount, commentCount, migrationWarnings });
         return result;
+    }
+
+    function prepareV3(payload) {
+        function check(ok, field) {
+            if (!ok) throw new ValidationError("备份中" + field + "无效或重复");
+        }
+        check(Array.isArray(payload.shops), "店铺");
+        const shops = payload.shops.map(function(shop) {
+            check(isPlainObject(shop) && Array.isArray(shop.tags), "标签");
+            const split = splitLegacyTags(shop.tags);
+            return { ...shop, locations: split.locations, tags: split.tags };
+        });
+        return prepareV4({ ...payload, schemaVersion: 4, shops });
     }
 
     function prepareImport(payload) {
@@ -637,15 +880,35 @@
         if (payload.app !== APP_ID) {
             throw new ValidationError("不是本应用的备份文件");
         }
-        if (payload.schemaVersion === SCHEMA_VERSION) return prepareV3(payload);
+        if (payload.schemaVersion === SCHEMA_VERSION) return prepareV5(payload);
+        if (payload.schemaVersion === 4) return prepareV4(payload);
+        if (payload.schemaVersion === 3) return prepareV3(payload);
         if (payload.schemaVersion !== 2) {
             throw new ValidationError("不支持的备份版本");
         }
 
-        return prepareRows(payload.choices, payload.history);
+        const result = prepareRows(payload.choices, payload.history, true);
+        result.data.choices.forEach(entry => {
+            Object.assign(entry, {
+                kind: "shop",
+                parentId: null,
+                brand: null,
+                archived: false,
+                dishes: []
+            });
+        });
+        result.data.history.forEach(row => {
+            Object.assign(row, {
+                spotNameSnapshot: row.food,
+                items: [],
+                note: ""
+            });
+        });
+        result.summary.migrationWarnings = [];
+        return result;
     }
 
-    function prepareRows(rawChoices, rawHistory) {
+    function prepareRows(rawChoices, rawHistory, legacy) {
         if (!Array.isArray(rawChoices) || !Array.isArray(rawHistory)) {
             throw new ValidationError("备份必须包含 choices 和 history 数组");
         }
@@ -675,11 +938,20 @@
                 return;
             }
             choiceKeys[key] = true;
-            var aliases = cleanMetaValues(isPlainObject(item) ? item.aliases : undefined, "alias");
-            var tags = cleanMetaValues(isPlainObject(item) ? item.tags : undefined, "tag");
-            invalidCount += aliases.invalid + tags.invalid;
-            duplicateCount += aliases.duplicate + tags.duplicate;
-            validChoices.push({ name: name, aliases: aliases.values, tags: tags.values });
+            var rawAliases = isPlainObject(item) ? item.aliases : undefined;
+            var rawTags = isPlainObject(item) ? item.tags : undefined;
+            var rawLocations = isPlainObject(item) ? item.locations : undefined;
+            if (legacy) {
+                var split = splitLegacyTags(Array.isArray(rawTags) ? rawTags : []);
+                if (rawLocations === undefined) rawLocations = split.locations;
+                rawTags = Array.isArray(rawTags) || rawTags == null ? split.tags : rawTags;
+            }
+            var aliases = cleanMetaValues(rawAliases, "alias");
+            var locations = cleanMetaValues(rawLocations, "location");
+            var tags = cleanMetaValues(rawTags, "tag");
+            invalidCount += aliases.invalid + locations.invalid + tags.invalid;
+            duplicateCount += aliases.duplicate + locations.duplicate + tags.duplicate;
+            validChoices.push({ name: name, aliases: aliases.values, locations: locations.values, tags: tags.values });
         });
 
         var validHistory = [];
@@ -709,9 +981,11 @@
         }
 
         var aliasCount = 0;
+        var locationCount = 0;
         var tagCount = 0;
         validChoices.forEach(function(entry) {
             aliasCount += entry.aliases.length;
+            locationCount += entry.locations.length;
             tagCount += entry.tags.length;
         });
 
@@ -721,6 +995,7 @@
                 choiceCount: validChoices.length,
                 historyCount: validHistory.length,
                 aliasCount: aliasCount,
+                locationCount: locationCount,
                 tagCount: tagCount,
                 invalidCount: invalidCount,
                 duplicateCount: duplicateCount
@@ -776,22 +1051,45 @@
                 return {
                     id: choice.id,
                     position: choice.position,
-                    dishes: choice.dishes.map(dish => ({ ...dish })),
                     name: choice.name,
+                    kind: SPOT_KINDS.includes(choice.kind) ? choice.kind : "shop",
+                    locations: (choice.locations || []).map(function(item) {
+                        return typeof item === "string" ? item : item.location;
+                    }),
+                    parentId: choice.parentId === undefined ? null : choice.parentId,
+                    brand: choice.brand === undefined ? null : choice.brand,
                     aliases: choice.aliases.map(function(item) {
                         return typeof item === "string" ? item : item.alias;
                     }),
                     tags: choice.tags.map(function(item) {
                         return typeof item === "string" ? item : item.tag;
-                    })
+                    }),
+                    archived: Boolean(choice.archived),
+                    dishes: choice.dishes.map(dish => ({
+                        id: dish.id,
+                        name: dish.name,
+                        rating: dish.rating,
+                        comment: typeof dish.comment === "string" ? dish.comment : "",
+                        archived: Boolean(dish.archived)
+                    }))
                 };
             }),
             history: history.map(function(record) {
+                var items = Array.isArray(record.items)
+                    ? record.items.map(function(item) {
+                        return { dishId: item.dishId === undefined ? null : item.dishId, name: item.name };
+                    })
+                    : [];
+                var spotNameSnapshot = typeof record.spotNameSnapshot === "string"
+                    ? record.spotNameSnapshot
+                    : (items.length > 0 ? "" : String(record.food === undefined ? "" : record.food));
                 return {
                     id: record.id,
-                    shopId: record.shopId,
-                    food: record.food,
-                    selectedAt: record.selectedAt
+                    selectedAt: record.selectedAt,
+                    shopId: record.shopId === undefined ? null : record.shopId,
+                    spotNameSnapshot: spotNameSnapshot,
+                    items: items,
+                    note: typeof record.note === "string" ? record.note : ""
                 };
             })
         };
@@ -800,21 +1098,28 @@
     return {
         APP_ID: APP_ID,
         SCHEMA_VERSION: SCHEMA_VERSION,
+        SPOT_KINDS: SPOT_KINDS,
+        DISH_RATINGS: DISH_RATINGS,
         MAX_FOOD_LENGTH: MAX_FOOD_LENGTH,
+        MAX_NOTE_LENGTH: MAX_NOTE_LENGTH,
         MAX_IMPORT_ITEMS: MAX_IMPORT_ITEMS,
         MAX_CHOICE_META_ITEMS: MAX_CHOICE_META_ITEMS,
         MIN_TIMESTAMP_YEAR: MIN_TIMESTAMP_YEAR,
         MAX_TIMESTAMP_YEAR: MAX_TIMESTAMP_YEAR,
-        HISTORY_EDIT_WINDOW_DAYS: HISTORY_EDIT_WINDOW_DAYS,
         SNAPSHOT_LIMIT: SNAPSHOT_LIMIT,
         DEFAULT_CHOICES: DEFAULT_CHOICES,
         DEFAULT_CHOICE_DATA: DEFAULT_CHOICE_DATA,
         ValidationError: ValidationError,
         ConflictError: ConflictError,
         NotFoundError: NotFoundError,
+        normalizeBrand: normalizeBrand,
+        normalizeNote: normalizeNote,
         normalizeDish: normalizeDish,
+        normalizeVisitItem: normalizeVisitItem,
+        validateParentLinks: validateParentLinks,
         normalizeFood: normalizeFood,
         foldedKey: foldedKey,
+        isLegacyLocation: isLegacyLocation,
         parseTimestamp: parseTimestamp,
         utcNow: utcNow,
         createHistoryId: createHistoryId,

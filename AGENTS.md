@@ -36,3 +36,4 @@ Schema is in `src/content.config.ts`. See `docs/content.md` for full authoring c
 
 - Edit source in `apps/eat/`, run `npm --prefix apps/eat test`, and regenerate `public/eat/` with `npm run sync:eat` (do not hand-edit `public/eat/`).
 - Read `apps/eat/AGENTS.md` before modifying anything under `apps/eat/`.
+- **Local preview**: Serve both the blog (`http://localhost:4321/`) and the eat sub-app (`http://localhost:4321/eat/`) from the single root Astro server (`npm run preview` after `npm run sync:eat && npm run build`, or `npm run dev`). Do not launch a separate root server for `public/eat/` or `apps/eat/dist/pwa/`, and do not let Astro silently fall back to another port like `4322` — a different origin creates a separate empty IndexedDB and breaks the `/eat/` Service Worker scope. If `4321` is occupied, stop the existing preview server or report the conflict instead of switching ports.

@@ -286,15 +286,17 @@ test("parseTimestamp 拒绝非文本输入", function() {
 // 编辑 / 删除窗口
 // --------------------------------------------------------------------------
 
-test("可编辑窗口是今天加前 4 个本地日", function() {
+test("今天及更早的历史记录均可编辑和删除（已取消 5 天编辑锁）", function() {
     const now = new Date();
     function daysAgo(days) {
         const moment = new Date(now.getTime() - days * 86400000);
         return moment.toISOString();
     }
-    assert.strictEqual(AppValidation.isEditableTimestamp(daysAgo(0)), true, "今天可编辑");
-    assert.strictEqual(AppValidation.isEditableTimestamp(daysAgo(4)), true, "第 5 天（含今天）可编辑");
-    assert.strictEqual(AppValidation.isEditableTimestamp(daysAgo(6)), false, "第 6 天以上不可编辑");
+    [0, 4, 6, 30, 365].forEach(function(days) {
+        assert.strictEqual(AppValidation.isEditableTimestamp(daysAgo(days)), true, days + " 天前可编辑");
+        assert.strictEqual(AppValidation.isDeletableTimestamp(daysAgo(days)), true, days + " 天前可删除");
+    });
+    assert.strictEqual(AppValidation.HISTORY_EDIT_WINDOW_DAYS, undefined, "不应再暴露 5 天编辑窗口常量");
 });
 
 test("损坏和未来的时间戳不可编辑但可删除", function() {
@@ -308,12 +310,6 @@ test("损坏和未来的时间戳不可编辑但可删除", function() {
     const tomorrow = new Date(Date.now() + 86400000).toISOString();
     assert.strictEqual(AppValidation.isEditableTimestamp(tomorrow), false, "未来时间不可编辑");
     assert.strictEqual(AppValidation.isDeletableTimestamp(tomorrow), true, "未来时间可删除");
-});
-
-test("窗口外的旧记录可查看但不可编辑/删除", function() {
-    const old = new Date(Date.now() - 30 * 86400000).toISOString();
-    assert.strictEqual(AppValidation.isEditableTimestamp(old), false);
-    assert.strictEqual(AppValidation.isDeletableTimestamp(old), false);
 });
 
 // --------------------------------------------------------------------------
@@ -407,6 +403,9 @@ test("prepareImport 拒绝各种不合法的备份", function() {
         // v1 备份不再被接受：字段结构不同，硬导会把别名标签丢掉。
         AppValidation.prepareImport({ app: "what-should-we-eat", schemaVersion: 1, choices: [], history: [] });
     });
+    throwsWith(AppValidation.ValidationError, "不支持的备份版本", function() {
+        AppValidation.prepareImport({ app: "what-should-we-eat", schemaVersion: 6, choices: [], history: [] });
+    });
     throwsWith(AppValidation.ValidationError, "备份必须包含 choices 和 history 数组", function() {
         AppValidation.prepareImport({ app: "what-should-we-eat", schemaVersion: 2 });
     });
@@ -438,21 +437,181 @@ test("prepareImport 的摘要在重复导入时统计正确", function() {
         choiceCount: 2,       // 快餐、ＫＦＣ（全角和半角是两个不同的名字）
         historyCount: 1,
         aliasCount: 1,        // "kfc" 是 "KFC" 的重复
+        locationCount: 0,
         tagCount: 1,
         // 超长的名字 1 条 + 时间戳坏掉的 h2 1 条。
         invalidCount: 2,
         // 重复的候选项「快餐」、重复的别名「kfc」、重复的 history id「h1」。
-        duplicateCount: 3
+        duplicateCount: 3,
+        migrationWarnings: []
     });
     // 和 database.py 的实际输出对齐过（tests/test_validation_parity.py
     // 里同一份载荷是逐字段对照的），这里只是把数字固定在测试里，
     // 免得有人"顺手修正"成看起来更整齐的值。
 });
 
+test("prepareImport 的 v3 备份把已知地点从 tags 拆到 locations，未知标签保留", function() {
+    const payload = {
+        app: "what-should-we-eat",
+        schemaVersion: 3,
+        exportedAt: "2026-10-05T00:00:00.000Z",
+        shops: [
+            { id: 10, position: 0, name: "麦当劳", aliases: [], tags: ["梅园", "外卖", "桂园"], dishes: [] },
+            { id: 11, position: 1, name: "律食魔方", aliases: [], tags: ["桂园", "信部", "快餐"], dishes: [] }
+        ],
+        history: [
+            { id: "h1", shopId: 10, food: "麦当劳", selectedAt: "2026-10-05T12:00:00.000Z" }
+        ]
+    };
+    const outcome = AppValidation.prepareImport(payload);
+    const [mcd, lv] = outcome.data.choices;
+    assert.deepStrictEqual(mcd.locations, ["梅园", "桂园"]);
+    assert.deepStrictEqual(mcd.tags, ["外卖"]);
+    assert.deepStrictEqual(lv.locations, ["桂园", "信部"]);
+    assert.deepStrictEqual(lv.tags, ["快餐"]);
+    assert.strictEqual(outcome.summary.locationCount, 4);
+    assert.strictEqual(outcome.summary.tagCount, 2);
+    assert.strictEqual(outcome.summary.choiceCount, 2);
+    assert.strictEqual(mcd.id, 10);
+    assert.strictEqual(outcome.data.history[0].shopId, 10);
+});
+
+test("prepareImport 的 v4 备份原样保留 locations 与 tags，不互相混入", function() {
+    const payload = {
+        app: "what-should-we-eat",
+        schemaVersion: 4,
+        exportedAt: "2026-10-05T00:00:00.000Z",
+        shops: [
+            {
+                id: 20, position: 0, name: "测试店", aliases: ["T"],
+                locations: ["梅园"], tags: ["外卖", "汉堡"], dishes: []
+            }
+        ],
+        history: [
+            { id: "h1", shopId: 20, food: "测试店", selectedAt: "2026-10-05T12:00:00.000Z" }
+        ]
+    };
+    const outcome = AppValidation.prepareImport(payload);
+    assert.deepStrictEqual(outcome.data.choices[0], {
+        id: 20, position: 0, name: "测试店",
+        kind: "shop", parentId: null, brand: null, archived: false,
+        aliases: ["T"], locations: ["梅园"], tags: ["外卖", "汉堡"], dishes: []
+    });
+    assert.strictEqual(outcome.summary.locationCount, 1);
+    assert.strictEqual(outcome.summary.tagCount, 2);
+    assert.strictEqual(outcome.summary.aliasCount, 1);
+    assert.strictEqual(outcome.data.history[0].shopId, 20);
+    assert.strictEqual(outcome.data.history[0].spotNameSnapshot, "测试店");
+    assert.deepStrictEqual(outcome.data.history[0].items, []);
+    assert.strictEqual(outcome.data.history[0].note, "");
+    assert.deepStrictEqual(outcome.summary.migrationWarnings, []);
+});
+
+test("v4 迁移保留未匹配菜品为临时项并记录 migrationWarnings（验收 #1/#2）", function() {
+    const outcome = AppValidation.prepareImport({
+        app: "what-should-we-eat",
+        schemaVersion: 4,
+        exportedAt: "2026-10-05T00:00:00.000Z",
+        shops: [{
+            id: 1, position: 0, name: "梅园食堂", aliases: [], locations: ["梅园"], tags: [],
+            dishes: [{ id: 1, name: "减脂餐", rating: "good", comment: "" }]
+        }],
+        history: [
+            { id: "h1", shopId: 1, food: "梅园食堂", selectedAt: "2026-10-05T10:00:00.000Z" },
+            { id: "h2", shopId: 1, food: "减脂餐", selectedAt: "2026-10-05T11:00:00.000Z" },
+            { id: "h3", shopId: 1, food: "旧菜单里的菜", selectedAt: "2026-10-05T12:00:00.000Z" },
+            { id: "h4", shopId: null, food: "已删老店", selectedAt: "2026-10-05T13:00:00.000Z" }
+        ]
+    });
+    assert.strictEqual(outcome.data.history.length, 4);
+    assert.strictEqual(outcome.data.history[0].spotNameSnapshot, "梅园食堂");
+    assert.deepStrictEqual(outcome.data.history[0].items, []);
+    assert.deepStrictEqual(outcome.data.history[1].items, [{ dishId: 1, name: "减脂餐" }]);
+    assert.deepStrictEqual(outcome.data.history[2].items, [{ dishId: null, name: "旧菜单里的菜" }]);
+    assert.strictEqual(outcome.data.history[3].spotNameSnapshot, "已删老店");
+    assert.deepStrictEqual(outcome.data.history[3].items, []);
+    assert.strictEqual(outcome.summary.migrationWarnings.length, 1);
+    assert.ok(outcome.summary.migrationWarnings[0].includes("旧菜单里的菜"));
+});
+
+test("v5 外键完整性校验拒绝自引用、循环、悬空与跨店引用（验收 #4）", function() {
+    function baseV5() {
+        return {
+            app: "what-should-we-eat",
+            schemaVersion: 5,
+            exportedAt: "2026-12-26T00:00:00.000Z",
+            shops: [
+                {
+                    id: 1, position: 0, name: "信息学部食堂", kind: "canteen",
+                    locations: ["信部"], parentId: null, brand: null,
+                    aliases: [], tags: [], archived: false,
+                    dishes: [{ id: 10, name: "拌饭", rating: "neutral", comment: "", archived: false }]
+                },
+                {
+                    id: 2, position: 1, name: "江西小炒", kind: "stall",
+                    locations: ["信部"], parentId: 1, brand: "江西小炒",
+                    aliases: [], tags: [], archived: false,
+                    dishes: [{ id: 20, name: "小炒肉", rating: "unrated", comment: "", archived: false }]
+                }
+            ],
+            history: [
+                {
+                    id: "v1", selectedAt: "2026-12-26T12:00:00.000Z", shopId: 2,
+                    spotNameSnapshot: "江西小炒",
+                    items: [{ dishId: 20, name: "小炒肉" }, { dishId: null, name: "临时青菜" }],
+                    note: "微辣"
+                }
+            ]
+        };
+    }
+
+    // 合法 v5 应通过并保留全部字段。
+    const valid = AppValidation.prepareImport(baseV5());
+    assert.strictEqual(valid.data.choices[1].parentId, 1);
+    assert.strictEqual(valid.data.choices[0].dishes[0].rating, "neutral");
+    assert.strictEqual(valid.data.choices[1].dishes[0].rating, "unrated");
+    assert.strictEqual(valid.data.history[0].items.length, 2);
+    assert.strictEqual(valid.data.history[0].note, "微辣");
+
+    // 非法引用与枚举全部拒绝。
+    const cases = [
+        [p => { p.shops[0].parentId = 1; }, "不能引用自身"],
+        [p => { p.shops[0].parentId = 2; p.shops[1].parentId = 1; }, "循环引用"],
+        [p => {
+            p.shops.push({
+                id: 3, position: 2, name: "三号", kind: "stall",
+                locations: [], parentId: 2, brand: null, aliases: [], tags: [], archived: false, dishes: []
+            });
+            p.shops[0].parentId = 3;
+        }, "循环引用"],
+        [p => { p.shops[1].parentId = 999; }, "父级引用无效"],
+        [p => { p.history[0].shopId = 999; }, "店铺关联"],
+        [p => { p.history[0].items[0].dishId = 10; }, "跨店引用"],
+        [p => { p.history[0].items[0].dishId = 999; }, "关联无效"],
+        [p => { p.history[0].shopId = null; }, "关联无效"],
+        [p => { p.shops[0].kind = "truck"; }, "店铺类型"],
+        [p => { p.shops[0].dishes[0].rating = "unknown"; }, "菜品评价无效"],
+        [p => { p.shops[0].archived = "yes"; }, "店铺归档状态"],
+        [p => { p.shops[0].dishes[0].archived = 0; }, "菜品归档状态"]
+    ];
+    cases.forEach(function([mutate, msg]) {
+        const copy = baseV5();
+        mutate(copy);
+        let thrown = null;
+        try {
+            AppValidation.prepareImport(copy);
+        } catch (error) {
+            thrown = error;
+        }
+        assert.ok(thrown instanceof AppValidation.ValidationError, "期望 ValidationError：" + msg);
+        assert.ok(thrown.message.includes(msg), "期望消息包含「" + msg + "」，实际：" + thrown.message);
+    });
+});
+
 test("summarizeAgainstExisting 只把内容不同的同 id 算作冲突", function() {
-    const summary = { choiceCount: 2, historyCount: 2, aliasCount: 0, tagCount: 0, invalidCount: 0, duplicateCount: 0 };
+    const summary = { choiceCount: 2, historyCount: 2, aliasCount: 0, locationCount: 0, tagCount: 0, invalidCount: 0, duplicateCount: 0 };
     const cleaned = {
-        choices: [{ id: 1, position: 0, dishes: [], name: "快餐", aliases: [], tags: [] }, { name: "新食物", aliases: [], tags: [] }],
+        choices: [{ id: 1, position: 0, dishes: [], name: "快餐", aliases: [], locations: [], tags: [] }, { name: "新食物", aliases: [], locations: [], tags: [] }],
         history: [
             { id: "h1", shopId: 1, food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" },
             { id: "h2", food: "改过了", selectedAt: "2026-10-05T18:08:24.123Z" }
@@ -474,23 +633,46 @@ test("summarizeAgainstExisting 只把内容不同的同 id 算作冲突", functi
 // buildExportPayload
 // --------------------------------------------------------------------------
 
-test("buildExportPayload 只写后端无关的字段", function() {
+test("buildExportPayload 输出 v5 且只写后端无关的字段（验收 #6）", function() {
     const payload = AppValidation.buildExportPayload(
-        [{ id: 1, position: 0, dishes: [], name: "快餐", aliases: [{ id: 1, alias: "KFC" }], tags: [{ id: 2, tag: "油腻" }] }],
-        [{ id: "h1", shopId: 1, food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z", editable: true, deletable: true }],
+        [{
+            id: 1, position: 0, name: "快餐", kind: "shop",
+            locations: [{ id: 2, location: "梅园" }], parentId: null, brand: "肯德基",
+            aliases: [{ id: 1, alias: "KFC" }], tags: [{ id: 3, tag: "油腻" }], archived: false,
+            dishes: [{ id: 10, name: "汉堡", rating: "neutral", comment: "一般", archived: false }]
+        }],
+        [{
+            id: "h1", shopId: 1, spotNameSnapshot: "快餐",
+            items: [{ dishId: 10, name: "汉堡" }, { dishId: null, name: "临时薯条" }],
+            note: "不错", selectedAt: "2026-10-05T18:08:24.123Z",
+            editable: true, deletable: true, food: "汉堡"
+        }],
         "2026-10-05T00:00:00.000Z"
     );
     assert.strictEqual(payload.app, "what-should-we-eat");
-    assert.strictEqual(payload.schemaVersion, 3);
-    assert.deepStrictEqual(payload.shops, [{ id: 1, position: 0, dishes: [], name: "快餐", aliases: ["KFC"], tags: ["油腻"] }]);
-    // editable/deletable 是后端算出来的，写进备份会让两边口径分叉。
-    assert.deepStrictEqual(payload.history, [
-        { id: "h1", shopId: 1, food: "快餐", selectedAt: "2026-10-05T18:08:24.123Z" }
-    ]);
-    // 导出的东西必须能被自己导入（版本、app 字段一致）。
+    assert.strictEqual(payload.schemaVersion, 5);
+    assert.deepStrictEqual(payload.shops, [{
+        id: 1, position: 0, name: "快餐", kind: "shop",
+        locations: ["梅园"], parentId: null, brand: "肯德基",
+        aliases: ["KFC"], tags: ["油腻"], archived: false,
+        dishes: [{ id: 10, name: "汉堡", rating: "neutral", comment: "一般", archived: false }]
+    }]);
+    // editable/deletable/food 是派生字段，不写入 v5 备份。
+    assert.deepStrictEqual(payload.history, [{
+        id: "h1", selectedAt: "2026-10-05T18:08:24.123Z", shopId: 1,
+        spotNameSnapshot: "快餐",
+        items: [{ dishId: 10, name: "汉堡" }, { dishId: null, name: "临时薯条" }],
+        note: "不错"
+    }]);
     const roundTrip = AppValidation.prepareImport(payload);
     assert.strictEqual(roundTrip.summary.choiceCount, 1);
     assert.strictEqual(roundTrip.summary.historyCount, 1);
+    assert.strictEqual(roundTrip.summary.aliasCount, 1);
+    assert.strictEqual(roundTrip.summary.locationCount, 1);
+    assert.strictEqual(roundTrip.summary.tagCount, 1);
+    assert.deepStrictEqual(roundTrip.summary.migrationWarnings, []);
+    assert.deepStrictEqual(roundTrip.data.choices[0].locations, ["梅园"]);
+    assert.deepStrictEqual(roundTrip.data.choices[0].tags, ["油腻"]);
 });
 
 test("utcNow 是毫秒精度 + Z，且能被自己解析", function() {
